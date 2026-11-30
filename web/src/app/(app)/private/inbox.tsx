@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertCircle, ArrowLeft, Check, CheckCheck, Clock, Eye, Trash2, Forward, Loader2, LockOpen, MailOpen, MessageSquarePlus, Mic, Paperclip, Search, Send, UserRound, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Check, CheckCheck, Clock, Eye, Trash2, Forward, Loader2, LockOpen, MailOpen, MessageSquarePlus, Mic, Paperclip, RotateCcw, Search, Send, UserRound, X } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { toast } from 'sonner';
@@ -18,7 +18,7 @@ import { useRegisterGallery } from '@/lib/image-gallery';
 import { PrivateFiles } from './private-files';
 import { waFormat } from '@/components/wa-text';
 import { ContactCards } from '@/components/contact-cards';
-import { assignPrivateChat, deletePrivateChat, markPrivateChatRead, markPrivateChatUnread, preparePrivateUpload, sendPrivateContact, sendPrivateMessage, startPrivateChat, type PrivateMedia as PrivateMediaInput } from './actions';
+import { assignPrivateChat, deletePrivateChat, markPrivateChatRead, markPrivateChatUnread, preparePrivateUpload, resendPrivateMessage, sendPrivateContact, sendPrivateMessage, startPrivateChat, type PrivateMedia as PrivateMediaInput } from './actions';
 import { eventFrom, eventText, type PrivateChatEvent } from '@/lib/private-chat-events';
 import {
   PrivateEditor,
@@ -248,18 +248,27 @@ function Quoted({ target }: { target: PrivateMessage | undefined }) {
   );
 }
 
-function StatusTicks({ status }: { status: number | null }) {
+function StatusTicks({ status, onResend }: { status: number | null; onResend?: () => void }) {
   // 0 = o WhatsApp recusou a mensagem (e o reenvio automático não resolveu): o cliente não recebeu
   if (status === 0) {
     return (
-      <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-critical-ink" title="O WhatsApp recusou esta mensagem e ela não foi entregue. Envie de novo.">
+      <span className="inline-flex items-center gap-1 text-[9px] font-semibold text-critical-ink" title="O WhatsApp recusou esta mensagem e ela não foi entregue. Envie de novo.">
         <AlertCircle className="h-3.5 w-3.5" aria-hidden /> Não entregue
+        {onResend && <ResendButton onClick={onResend} />}
       </span>
     );
   }
   if (!status || status < 2) return null;
   const Icon = status >= 3 ? CheckCheck : Check;
   return <Icon className={cn('h-3.5 w-3.5', status >= 4 ? 'text-sky-500' : 'text-muted')} aria-label={status >= 4 ? 'lida' : status >= 3 ? 'entregue' : 'enviada'} />;
+}
+
+function ResendButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="inline-flex items-center gap-0.5 rounded-md border border-critical/40 bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-critical-ink hover:bg-critical/10">
+      <RotateCcw className="h-3 w-3" aria-hidden /> Reenviar
+    </button>
+  );
 }
 
 /** Conversa aberta: mensagens (tempo real), fila de envio e o campo para responder. */
@@ -304,6 +313,12 @@ function ChatView({
   const [text, setText] = useState('');
   const [pending, start] = useTransition();
   const loadedFor = useRef<string | null>(null);
+  const resend = (target: { outgoingId?: string; messageId?: string }) =>
+    start(async () => {
+      const r = await resendPrivateMessage(target);
+      if (r.ok) toast.success('Mensagem reenviada');
+      else toast.error(r.error);
+    });
   const [reactions, setReactions] = useState<Map<string, PrivateReaction>>(new Map());
   const [editing, setEditing] = useState<string | null>(null);
   // histórico completo da conversa (inclui o que foi atendido por outras pessoas): carrega em lotes de 200
@@ -742,7 +757,7 @@ function ChatView({
                         </span>
                       )}
                       <span className="tabular">{formatTime(m.sent_at, timeZone)}</span>
-                      {m.from_me && !m.deleted_at && <StatusTicks status={m.wa_status} />}
+                      {m.from_me && !m.deleted_at && <StatusTicks status={m.wa_status} onResend={() => resend({ messageId: m.id })} />}
                     </p>
                   </div>
                 </div>
@@ -769,6 +784,7 @@ function ChatView({
                   {o.status === 'failed' ? (
                     <>
                       <AlertCircle className="h-3.5 w-3.5" /> {o.error ?? 'não enviada'}
+                      <ResendButton onClick={() => resend({ outgoingId: o.id })} />
                     </>
                   ) : (
                     <>

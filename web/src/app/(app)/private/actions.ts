@@ -68,6 +68,17 @@ export async function sendPrivateMessage(
   return error ? fail(error) : { ok: true };
 }
 
+/** Reenvia uma mensagem que não foi entregue: da fila que falhou (outgoingId) ou a recusada pelo WhatsApp (messageId). */
+export async function resendPrivateMessage(target: { outgoingId?: string; messageId?: string }): Promise<Result> {
+  await requireProfile();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc('resend_private_message', {
+    p_outgoing_id: target.outgoingId ?? null,
+    p_message_id: target.messageId ?? null,
+  });
+  return error ? fail(error) : { ok: true };
+}
+
 const MAX_BYTES = 50 * 1024 * 1024;
 
 /**
