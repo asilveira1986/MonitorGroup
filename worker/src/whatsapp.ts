@@ -35,6 +35,7 @@ import { processDemandSignals } from './demands.js';
 import { contactName, isPrivateJid, privateEnabled, saveContacts } from './private.js';
 import { selfReadIds } from './receipts.js';
 import { ackErrorCode, ERROR_STATUS, privateFailureAlert, retryDelayMs, shouldRetrySend } from './delivery.js';
+import { ALL_STAGES, DelayStats, realtimeRetryMs, SerialRunner, STAGE_OF_TABLE, STALE_PENDING_MS, WantedStages, type OutboxStage } from './outbox-fast.js';
 import { audioContent } from './audio.js';
 import { chooseProfile, isPaired, type MonitorCreds } from './connection-profile.js';
 import { runHistoryRecovery, type Cursor, type Page, type RecoveryResult } from './history-recovery.js';
@@ -135,6 +136,8 @@ const toSeconds = (ts: unknown): number => {
 const HISTORY_BATCH = 500;
 const HISTORY_IDLE_MS = 30_000; // sem novos lotes por 30s = importação concluída
 
+type OutboxTiming = { instancia: string; ms: number; grupos: number; acoes: number; privadas: number; acoesPrivadas: number };
+
 type OutgoingRow = {
   id: string;
   group_id: string;
@@ -196,6 +199,15 @@ export class WhatsAppManager {
   private resendable = new Map<string, { resend: () => Promise<unknown>; attempts: number }>();
   /** mensagens privadas que já geraram o alerta de não entregue (um só por mensagem) */
   private failureAlerted = new Set<string>();
+  private senderNames = new Map<string, { name: string; at: number }>();
+  /** envio imediato (outbox-fast.ts): um atendimento por vez para cada número, com as etapas pedidas */
+  private outboxRunner = new SerialRunner<unknown>();
+  private wantedStages = new WantedStages();
+  /** quanto as mensagens do painel esperaram na fila até o worker pegar (resumo no log a cada 5 minutos) */
+  private delayStats = new DelayStats();
+  private outboxChannel: ReturnType<typeof db.channel> | null = null;
+  private outboxRealtimeAttempts = 0;
+  private outboxRealtimeOk = false;
   private reconnectAttempts = new Map<string, number>();
   private version: [number, number, number] | undefined;
 
@@ -268,6 +280,10 @@ export class WhatsAppManager {
       .eq('status', 'sending');
 
     setInterval(() => void this.poll(), POLL_MS);
+    // envio sem espera: o banco avisa na hora em que uma mensagem entra na fila do painel; o ciclo acima fica como rede de segurança
+    this.startOutboxRealtime();
+    setInterval(() => void this.outboxWatchdog(), 10_000);
+    setInterval(() => this.logDelayStats(), 5 * 60_000);
     setInterval(() => void this.heartbeat(), HEARTBEAT_MS);
     setInterval(() => {
       for (const s of this.sessions.values()) void this.recoverUnknownSenders(s);
@@ -716,58 +732,140 @@ export class WhatsAppManager {
     // esperava o ciclo dos outros terminar.
     const startedAt = Date.now();
     const ready = [...this.sessions.values()].filter((s) => s.sock.user?.id && !s.stopped);
-    const timings = await Promise.all(ready.map((session) => this.processSessionOutbox(session, session.sock.user!.id)));
+    const timings = (await Promise.all(ready.map((session) => this.runOutbox(session, ALL_STAGES)))) as OutboxTiming[];
     // ciclo lento: o log mostra qual número e qual etapa demoraram, para achar a causa do atraso no envio
     const total = Date.now() - startedAt;
     if (total > OUTBOX_SLOW_CYCLE_MS) logger.warn({ ms: total, numeros: timings }, 'ciclo de envio do painel lento');
   }
 
-  /** As filas de envio de um número (grupos, edições, privadas), uma etapa depois da outra; devolve o tempo de cada etapa (ms). */
-  private async processSessionOutbox(session: Session, me: string): Promise<{ instancia: string; ms: number; grupos: number; acoes: number; privadas: number; acoesPrivadas: number }> {
-    const t0 = Date.now();
-    const lap = (() => {
-      let last = t0;
-      return () => {
-        const now = Date.now();
-        const ms = now - last;
-        last = now;
-        return ms;
-      };
-    })();
-    let grupos = 0;
-    let acoes = 0;
-    let privadas = 0;
-    let acoesPrivadas = 0;
-    try {
-      const { data } = await db
-        .from('outgoing_messages')
-        .select('id')
-        .eq('instance_id', session.instanceId)
-        .eq('status', 'pending')
-        .order('created_at')
-        .limit(10);
-      for (const { id } of (data ?? []) as { id: string }[]) {
-        // reserva a mensagem (evita envio duplicado se houver mais de um worker)
-        const { data: claimed } = await db
-          .from('outgoing_messages')
-          .update({ status: 'sending' })
-          .eq('id', id)
-          .eq('status', 'pending')
-          // "*": sem o script 0074 as colunas do áudio não existem
-          .select('*')
-          .maybeSingle();
-        if (claimed) await this.sendOutgoing(session, me, claimed as OutgoingRow);
-      }
-      grupos = lap();
-      await this.processMessageActions(session);
-      acoes = lap();
-      await this.processPrivateOutbox(session, me);
-      privadas = lap();
-      await this.processPrivateActions(session);
-      acoesPrivadas = lap();
-    } catch (err) {
-      logger.warn({ err, instanceId: session.instanceId }, 'falha ao atender as filas de envio do número');
+  /** Pede o atendimento das filas de um número (só as etapas pedidas) e espera terminar; um atendimento por vez para cada número. */
+  private runOutbox(session: Session, stages: Iterable<OutboxStage>): Promise<unknown> {
+    this.wantedStages.add(session.instanceId, stages);
+    return this.outboxRunner.run(session.instanceId, async () => {
+      const wanted = this.wantedStages.take(session.instanceId);
+      const me = session.sock.user?.id;
+      if (!wanted.length || !me || session.stopped) return null;
+      return this.processSessionOutbox(session, me, wanted);
+    });
+  }
+
+  /**
+   * Aviso imediato: uma mensagem entrou na fila do painel. Atende só a fila que recebeu (sem esperar o ciclo de 1 s). Sem o
+   * número da conexão no aviso, atende todos os números.
+   */
+  private kickOutbox(table: string, instanceId: string | null | undefined) {
+    const stage = STAGE_OF_TABLE[table];
+    if (!stage) return;
+    const targets = instanceId ? [this.sessions.get(instanceId)] : [...this.sessions.values()];
+    for (const session of targets) {
+      if (!session?.sock.user?.id || session.stopped) continue;
+      void this.runOutbox(session, [stage]).catch((err) => logger.warn({ err, instanceId: session.instanceId }, 'falha ao atender a fila do painel'));
     }
+  }
+
+  /** Canal do Realtime que acorda o envio na hora; se cair, reabre sozinho (e o ciclo de 1 s cobre o intervalo). */
+  private startOutboxRealtime() {
+    if (this.outboxChannel) void db.removeChannel(this.outboxChannel);
+    const channel = db.channel(`outbox-wake-${Date.now()}`);
+    for (const table of Object.keys(STAGE_OF_TABLE)) {
+      channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table }, (payload) => {
+        const row = payload.new as { instance_id?: string | null; status?: string | null };
+        if (row.status && row.status !== 'pending') return;
+        this.kickOutbox(table, row.instance_id);
+      });
+    }
+    this.outboxChannel = channel;
+    channel.subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        if (!this.outboxRealtimeOk) logger.info('envio imediato do painel ligado (Realtime)');
+        this.outboxRealtimeOk = true;
+        this.outboxRealtimeAttempts = 0;
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        if (this.outboxChannel !== channel) return; // já trocado
+        this.outboxRealtimeOk = false;
+        this.outboxRealtimeAttempts += 1;
+        const wait = realtimeRetryMs(this.outboxRealtimeAttempts);
+        logger.warn({ status, tentativa: this.outboxRealtimeAttempts, novaTentativaEmMs: wait }, 'envio imediato do painel caiu; o ciclo de 1 s cobre até reabrir');
+        this.outboxChannel = null;
+        void db.removeChannel(channel);
+        setTimeout(() => this.startOutboxRealtime(), wait);
+      }
+    });
+  }
+
+  /**
+   * Vigia: mensagem do painel parada na fila há mais de 3 s (o aviso imediato falhou, o Realtime está fora ou o número demorou)
+   * é atendida na hora, e o atraso vai para o log com a idade da mensagem mais antiga.
+   */
+  private async outboxWatchdog() {
+    const cutoff = new Date(Date.now() - STALE_PENDING_MS).toISOString();
+    const tables = Object.keys(STAGE_OF_TABLE);
+    const results = await Promise.all(
+      tables.map((table) => db.from(table).select('instance_id, created_at').eq('status', 'pending').lt('created_at', cutoff).order('created_at').limit(5)),
+    );
+    let oldest = 0;
+    let stale = 0;
+    results.forEach((r, i) => {
+      const rows = (r.data ?? []) as { instance_id: string | null; created_at: string }[];
+      for (const row of rows) {
+        stale += 1;
+        oldest = Math.max(oldest, Date.now() - new Date(row.created_at).getTime());
+        this.kickOutbox(tables[i], row.instance_id);
+      }
+    });
+    if (stale) logger.warn({ paradas: stale, maisAntigaMs: oldest, realtime: this.outboxRealtimeOk }, 'mensagens do painel esperando na fila: atendidas pela vigia');
+  }
+
+  /** Resumo do tempo de espera na fila (do painel até o worker pegar) a cada 5 minutos. */
+  private logDelayStats() {
+    const r = this.delayStats.flush();
+    if (r) logger.info({ ...r, realtime: this.outboxRealtimeOk }, 'espera das mensagens do painel na fila (últimos 5 min)');
+  }
+
+  /** As filas de um número (grupos, edições, privadas), as etapas pedidas ao mesmo tempo; devolve o tempo de cada uma (ms). */
+  private async processSessionOutbox(session: Session, me: string, stages: OutboxStage[] = ALL_STAGES): Promise<OutboxTiming> {
+    const t0 = Date.now();
+    const timed = async (stage: OutboxStage, fn: () => Promise<unknown>) => {
+      if (!stages.includes(stage)) return 0;
+      const started = Date.now();
+      try {
+        await fn();
+      } catch (err) {
+        logger.warn({ err, instanceId: session.instanceId, fila: stage }, 'falha ao atender a fila de envio do número');
+      }
+      return Date.now() - started;
+    };
+    // as filas são independentes (tabelas e tipos de envio diferentes): atendidas juntas, em vez de uma depois da outra
+    const [grupos, acoes, privadas, acoesPrivadas] = await Promise.all([
+      timed('groups', async () => {
+        const { data } = await db
+          .from('outgoing_messages')
+          .select('id')
+          .eq('instance_id', session.instanceId)
+          .eq('status', 'pending')
+          .order('created_at')
+          .limit(10);
+        for (const { id } of (data ?? []) as { id: string }[]) {
+          // reserva a mensagem (evita envio duplicado se houver mais de um worker)
+          const { data: claimed } = await db
+            .from('outgoing_messages')
+            .update({ status: 'sending' })
+            .eq('id', id)
+            .eq('status', 'pending')
+            // "*": sem o script 0074 as colunas do áudio não existem
+            .select('*')
+            .maybeSingle();
+          if (claimed) {
+            const created = (claimed as { created_at?: string }).created_at;
+            if (created) this.delayStats.record(Date.now() - new Date(created).getTime());
+            await this.sendOutgoing(session, me, claimed as OutgoingRow);
+          }
+        }
+      }),
+      timed('actions', () => this.processMessageActions(session)),
+      timed('private', () => this.processPrivateOutbox(session, me)),
+      timed('privateActions', () => this.processPrivateActions(session)),
+    ]);
     return { instancia: session.instanceId, ms: Date.now() - t0, grupos, acoes, privadas, acoesPrivadas };
   }
 
@@ -2632,6 +2730,17 @@ export class WhatsAppManager {
     logger.info({ waId, destinatarios: alert.userIds.length }, 'alerta de mensagem privada não entregue criado');
   }
 
+  /** Nome de quem escreveu a mensagem (guardado por 10 minutos: uma consulta a menos no caminho de cada envio). */
+  private async senderLabel(userId: string | null): Promise<string> {
+    if (!userId) return 'Painel';
+    const cached = this.senderNames.get(userId);
+    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.name;
+    const { data: who } = await db.from('profiles').select('full_name, email').eq('id', userId).maybeSingle();
+    const name = (who?.full_name as string) || (who?.email as string) || 'Painel';
+    this.senderNames.set(userId, { name, at: Date.now() });
+    return name;
+  }
+
   /** Respostas privadas escritas no painel (0069): confere se o número tem WhatsApp e envia. */
   private async processPrivateOutbox(session: Session, me: string) {
     const { data, error } = await db
@@ -2656,6 +2765,7 @@ export class WhatsAppManager {
       // tempos de cada etapa (ms), para o log mostrar onde o envio demora: espera na fila, conferência do número, envio, gravação
       const t0 = Date.now();
       const waited = t0 - new Date(row.created_at as string).getTime();
+      this.delayStats.record(waited);
       try {
         let to = chat.jid;
         // só confere se o número tem WhatsApp quando a conversa ainda não tem nenhuma mensagem (número novo digitado no painel):
@@ -2666,8 +2776,7 @@ export class WhatsAppManager {
           to = jidNormalizedUser(found.jid);
         }
         const tChecked = Date.now();
-        const { data: who } = await db.from('profiles').select('full_name, email').eq('id', row.created_by ?? '').maybeSingle();
-        session.outbox.set(waId, (who?.full_name as string) || (who?.email as string) || 'Painel');
+        session.outbox.set(waId, await this.senderLabel((row.created_by as string | null) ?? null));
         // resposta citando uma mensagem (0071)
         let quoted: WAMessage | undefined;
         if (row.quoted_message_id) {
@@ -2729,21 +2838,23 @@ export class WhatsAppManager {
         setTimeout(() => this.resendable.delete(waId), 10 * 60_000);
         const tSent = Date.now();
         const now = new Date().toISOString();
-        await db.from('private_outgoing').update({ status: 'sent', wa_message_id: waId, sent_at: now, error: null }).eq('id', id);
-        // grava já (o eco do WhatsApp com o mesmo id é ignorado)
-        const { data: ing } = await db.rpc('ingest_private_message', {
-          p_instance_id: session.instanceId,
-          p_jid: chat.jid,
-          p_phone: phoneFromJid(to),
-          p_name: null,
-          p_wa_message_id: waId,
-          p_from_me: true,
-          p_sender_name: session.outbox.get(waId) ?? 'Painel',
-          p_message_type: type,
-          p_body: type === 'document' && !row.body ? row.media_name : row.body,
-          p_sent_at: now,
-          p_count_unread: false,
-        });
+        // marca como enviada e grava na conversa ao mesmo tempo (duas idas ao banco viram uma); o eco do WhatsApp com o mesmo id é ignorado
+        const [, { data: ing }] = await Promise.all([
+          Promise.resolve(db.from('private_outgoing').update({ status: 'sent', wa_message_id: waId, sent_at: now, error: null }).eq('id', id)),
+          db.rpc('ingest_private_message', {
+            p_instance_id: session.instanceId,
+            p_jid: chat.jid,
+            p_phone: phoneFromJid(to),
+            p_name: null,
+            p_wa_message_id: waId,
+            p_from_me: true,
+            p_sender_name: session.outbox.get(waId) ?? 'Painel',
+            p_message_type: type,
+            p_body: type === 'document' && !row.body ? row.media_name : row.body,
+            p_sent_at: now,
+            p_count_unread: false,
+          }),
+        ]);
         // o arquivo enviado e a citação já ficam na mensagem gravada
         const sentId = (ing as { message_id?: string } | null)?.message_id;
         // contato enviado (0182): o cartão aparece na conversa como o de um contato recebido
