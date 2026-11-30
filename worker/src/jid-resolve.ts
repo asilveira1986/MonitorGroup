@@ -39,6 +39,19 @@ export class JidCache {
   }
 }
 
+/**
+ * As duas formas do mesmo celular brasileiro: com e sem o 9 depois do DDD (a conta pode estar registrada de qualquer das duas). O
+ * próprio endereço vem primeiro. Fixo e número que não é brasileiro: só ele mesmo.
+ */
+export function brazilianVariants(jid: string): string[] {
+  const m = /^55(\d{2})(\d{8,9})@s\.whatsapp\.net$/.exec(jid);
+  if (!m) return [jid];
+  const [, ddd, rest] = m;
+  if (rest.length === 9 && rest.startsWith('9')) return [jid, `55${ddd}${rest.slice(1)}@s.whatsapp.net`];
+  if (rest.length === 8 && /^[6-9]/.test(rest)) return [jid, `55${ddd}9${rest}@s.whatsapp.net`];
+  return [jid];
+}
+
 /** Tira o dispositivo/servidor do jid ("5551...:12@s.whatsapp.net" vira "5551...@s.whatsapp.net"). */
 const normalizeJid = (jid: string) => `${jid.split('@')[0].split(':')[0]}@${jid.split('@')[1] ?? 's.whatsapp.net'}`;
 
@@ -61,13 +74,21 @@ export async function resolveDestination(opts: {
   const cached = cache.get(jid);
   if (cached) return cached;
   let found: LookupResult;
-  try {
-    const res = await lookup(jid.split('@')[0]);
-    found = Array.isArray(res) ? res[0] : (res ?? undefined);
-  } catch (err) {
-    if (strict) throw err;
-    return jid;
+  let failure: unknown = null;
+  // o endereço guardado e, se for celular brasileiro, a outra forma (com ou sem o 9): vale a primeira que o WhatsApp conhece
+  for (const candidate of brazilianVariants(jid)) {
+    try {
+      const res = await lookup(candidate.split('@')[0]);
+      const hit = Array.isArray(res) ? res[0] : (res ?? undefined);
+      if (hit?.exists && hit.jid) {
+        found = hit;
+        break;
+      }
+    } catch (err) {
+      failure = err;
+    }
   }
+  if (!found && failure && strict) throw failure;
   if (found?.exists && found.jid) {
     const resolved = normalizeJid(found.jid);
     cache.set(jid, resolved);
