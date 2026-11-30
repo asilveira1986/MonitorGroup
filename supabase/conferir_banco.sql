@@ -250,6 +250,7 @@ from (values
   (188, 'Limpeza das conversas privadas vazias duplicadas (0197)', to_regprocedure('public.cleanup_empty_duplicate_private_chats()') is not null),
   (189, 'Mensagens por período no dashboard (0198)', to_regprocedure('public.messages_by_period(timestamptz,timestamptz,uuid,text,text,uuid)') is not null),
   (190, 'Reenviar mensagem privada não entregue (0199)', to_regprocedure('public.resend_private_message(uuid,uuid)') is not null),
-  (191, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (191, 'Reenviar mensagem privada sem tique (0200)', exists (select 1 from pg_proc where proname = 'resend_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%coalesce(wa_status, 0) < 2%')),
+  (192, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
