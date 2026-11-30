@@ -314,7 +314,8 @@ begin
   (187, 'Nova conversa reaproveita a conversa que a pessoa já tem (0196)', coalesce(pg_get_functiondef('public.start_private_chat(text,text,text)'::regprocedure) like '%0196%', false)),
   (188, 'Limpeza das conversas privadas vazias duplicadas (0197)', to_regprocedure('public.cleanup_empty_duplicate_private_chats()') is not null),
   (189, 'Mensagens por período no dashboard (0198)', to_regprocedure('public.messages_by_period(timestamptz,timestamptz,uuid,text,text,uuid)') is not null),
-  (190, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (190, 'Reenviar mensagem privada não entregue (0199)', to_regprocedure('public.resend_private_message(uuid,uuid)') is not null),
+  (191, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -323,7 +324,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -10465,6 +10466,60 @@ notify pgrst, 'reload schema';
 $mig0198$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0199_resend_private_message.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0199', $mig0199$
+-- Botão "Reenviar" nas mensagens privadas que não foram entregues.
+-- Aceita a mensagem da fila que falhou (p_outgoing_id) ou a mensagem que o WhatsApp recusou (p_message_id).
+-- No segundo caso cria um novo envio igual ao anterior e esconde a mensagem recusada da conversa.
+create or replace function public.resend_private_message(p_outgoing_id uuid default null, p_message_id uuid default null)
+returns uuid
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_out public.private_outgoing;
+  v_msg public.private_messages;
+  v_new uuid;
+begin
+  if not public.can_use_private_chats() then
+    raise exception 'As conversas privadas não estão liberadas para você nesta empresa.' using errcode = '42501';
+  end if;
+  if p_outgoing_id is not null then
+    select * into v_out from public.private_outgoing
+      where id = p_outgoing_id and company_id = public.current_company_id() and status = 'failed' for update;
+    if not found then
+      raise exception 'Esta mensagem não está mais com falha.';
+    end if;
+    update public.private_outgoing set status = 'pending', error = null, wa_message_id = null, sent_at = null
+      where id = v_out.id;
+    return v_out.id;
+  end if;
+  select * into v_msg from public.private_messages
+    where id = p_message_id and company_id = public.current_company_id() and from_me and wa_status = 0 and hidden_at is null;
+  if not found then
+    raise exception 'Esta mensagem não está marcada como não entregue.';
+  end if;
+  select * into v_out from public.private_outgoing
+    where wa_message_id = v_msg.wa_message_id and company_id = v_msg.company_id and chat_id = v_msg.chat_id
+    order by created_at desc limit 1;
+  if not found then
+    raise exception 'Esta mensagem foi enviada pelo celular; envie de novo por lá.';
+  end if;
+  insert into public.private_outgoing
+    (chat_id, company_id, instance_id, body, created_by, message_type, media_path, media_mime, media_name, media_size,
+     quoted_message_id, voice, text_to_send, forwarded, quoted_group_message_id)
+  values
+    (v_out.chat_id, v_out.company_id, v_out.instance_id, v_out.body, auth.uid(), v_out.message_type, v_out.media_path,
+     v_out.media_mime, v_out.media_name, v_out.media_size, v_out.quoted_message_id, v_out.voice, v_out.text_to_send, v_out.forwarded, v_out.quoted_group_message_id)
+  returning id into v_new;
+  update public.private_messages set hidden_at = now() where id = v_msg.id;
+  return v_new;
+end;
+$$;
+revoke all on function public.resend_private_message(uuid, uuid) from public, anon;
+grant execute on function public.resend_private_message(uuid, uuid) to authenticated;
+$mig0199$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -10722,6 +10777,7 @@ from (values
   (187, 'Nova conversa reaproveita a conversa que a pessoa já tem (0196)', coalesce(pg_get_functiondef('public.start_private_chat(text,text,text)'::regprocedure) like '%0196%', false)),
   (188, 'Limpeza das conversas privadas vazias duplicadas (0197)', to_regprocedure('public.cleanup_empty_duplicate_private_chats()') is not null),
   (189, 'Mensagens por período no dashboard (0198)', to_regprocedure('public.messages_by_period(timestamptz,timestamptz,uuid,text,text,uuid)') is not null),
-  (190, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (190, 'Reenviar mensagem privada não entregue (0199)', to_regprocedure('public.resend_private_message(uuid,uuid)') is not null),
+  (191, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
