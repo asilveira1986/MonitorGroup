@@ -2741,7 +2741,8 @@ export class WhatsAppManager {
   /**
    * Reenvia, uma vez, as mensagens privadas do painel que foram para o endereço errado (número brasileiro com o 9 a mais ou a
    * menos, antes da correção em jid-resolve.ts) e o WhatsApp nunca confirmou: com o MESMO id da mensagem (a conversa não ganha
-   * mensagem duplicada, o tique aparece quando chegar) e para o endereço que o WhatsApp conhece. Só os últimos dias, poucas por vez
+   * mensagem duplicada, o tique aparece quando chegar) e para o endereço que o WhatsApp conhece. Não reenvia se a conversa já seguiu depois
+   * da mensagem (o cliente respondeu ou uma mensagem da equipe chegou); as que falharam em sequência são todas reenviadas. Só os últimos dias, poucas por vez
    * e com intervalo. A marca fica no próprio envio (`private_outgoing.error`), então não reenvia de novo.
    */
   private async redeliverMisaddressed() {
@@ -2770,8 +2771,20 @@ export class WhatsAppManager {
         if (sentNow >= 20) break;
         const m = byWaId.get(row.wa_message_id);
         if (!m) continue;
-        const candidate = { marked: false, chatJid: row.private_chats.jid, sentAt: row.sent_at, status: m.wa_status, gone: Boolean(m.deleted_at || m.hidden_at) };
-        if (!needsRedelivery(candidate, Date.now())) continue;
+        const base = { marked: false, chatJid: row.private_chats.jid, sentAt: row.sent_at, status: m.wa_status, gone: Boolean(m.deleted_at || m.hidden_at) };
+        if (!needsRedelivery({ ...base, movedOn: false }, Date.now())) continue;
+        // a conversa já seguiu depois desta mensagem? Sim se o cliente escreveu depois, ou se uma mensagem da equipe chegou (entregue/lida).
+        // Mensagens da equipe que também não chegaram não contam: todas as que falharam são reenviadas, na ordem
+        const { data: later } = await db
+          .from('private_messages')
+          .select('id')
+          .eq('chat_id', row.private_chats.id)
+          .gt('sent_at', row.sent_at)
+          .is('deleted_at', null)
+          .is('hidden_at', null)
+          .or('from_me.eq.false,wa_status.gte.3')
+          .limit(1);
+        if (later?.length) continue;
         try {
           const to = await resolveDestination({ jid: row.private_chats.jid, strict: false, cache: this.jidCache, lookup: (phone) => session.sock.onWhatsApp(phone) });
           if (to === row.private_chats.jid) continue; // foi para o endereço certo: só espera o cliente
