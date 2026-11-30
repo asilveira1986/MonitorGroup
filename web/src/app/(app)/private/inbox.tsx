@@ -248,6 +248,9 @@ function Quoted({ target }: { target: PrivateMessage | undefined }) {
   );
 }
 
+/** Esperas (ms) entre as consultas que confirmam o envio: rápidas no começo, mais espaçadas depois (cerca de 40 s no total). */
+const CONFIRM_WAITS_MS = [350, 350, 450, 450, 600, 600, 800, 800, 1000, 1000, 1500, 1500, 2000, 2000, 3000, 3000, 4000, 4000, 4000, 4000];
+
 /** Janela em que a mesma mensagem de texto pede confirmação antes de ser enviada de novo (a trava do banco usa 8 s). */
 const DUPLICATE_WINDOW_MS = 8_000;
 
@@ -385,6 +388,46 @@ function ChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat.id]);
 
+  // Confirmação do envio sem depender do tempo real: o aviso do Supabase Realtime chegou a levar mais de 10 s depois de a mensagem
+  // já ter sido enviada. Depois de enviar, o painel consulta a fila (leitura rápida) até a mensagem sair e entra com ela na conversa.
+  const mergeMessage = (m: PrivateMessage) =>
+    setMessages((prev) => {
+      const list = prev ?? [];
+      const i = list.findIndex((x) => x.id === m.id);
+      const next = i >= 0 ? list.map((x) => (x.id === m.id ? m : x)) : [...list, m];
+      return next.sort((a, b) => (a.sent_at < b.sent_at ? -1 : 1));
+    });
+  const confirmSend = async (outId: string) => {
+    const supabase = createClient();
+    const chatId = chat.id;
+    for (const wait of CONFIRM_WAITS_MS) {
+      await new Promise((r) => setTimeout(r, wait));
+      if (loadedFor.current !== chatId) return; // abriu outra conversa
+      const { data: o } = await supabase
+        .from('private_outgoing')
+        .select('id, chat_id, body, media_name, message_type, status, error, created_at, wa_message_id')
+        .eq('id', outId)
+        .maybeSingle();
+      if (!o) return;
+      if (o.status === 'failed') {
+        setOutgoing((prev) => prev.map((x) => (x.id === o.id ? (o as Outgoing) : x)));
+        return;
+      }
+      if (o.status !== 'sent' || !o.wa_message_id) continue;
+      const { data: m } = await supabase.from('private_messages').select('*').eq('chat_id', chatId).eq('wa_message_id', o.wa_message_id).maybeSingle();
+      if (!m) continue; // ainda gravando a mensagem
+      if (!seenAt.current.has(o.wa_message_id)) seenAt.current.set(o.wa_message_id, performance.now());
+      const t = timings.current.get(outId);
+      if (t) {
+        t.waId = o.wa_message_id;
+        reportTiming(outId, o.wa_message_id);
+      }
+      mergeMessage(m as PrivateMessage);
+      setOutgoing((prev) => prev.filter((x) => x.id !== outId));
+      return;
+    }
+  };
+
   useRealtime(`private-chat-${chat.id}`, (channel) =>
     channel
       .on('postgres_changes', { event: '*', schema: 'public', table: 'private_messages', filter: `chat_id=eq.${chat.id}` }, (payload) => {
@@ -395,12 +438,7 @@ function ChatView({
           if (seenAt.current.size > 50) seenAt.current.delete(seenAt.current.keys().next().value as string);
           for (const [outId, t] of timings.current) if (t.waId === m.wa_message_id) reportTiming(outId, m.wa_message_id);
         }
-        setMessages((prev) => {
-          const list = prev ?? [];
-          const i = list.findIndex((x) => x.id === m.id);
-          const next = i >= 0 ? list.map((x) => (x.id === m.id ? m : x)) : [...list, m];
-          return next.sort((a, b) => (a.sent_at < b.sent_at ? -1 : 1));
-        });
+        mergeMessage(m);
         if (!m.from_me && !silent) void markPrivateChatRead(chat.id);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'private_outgoing', filter: `chat_id=eq.${chat.id}` }, (payload) => {
@@ -501,6 +539,7 @@ function ChatView({
         if (res.ok && res.data) {
           timings.current.set(res.data.id, { t0, actionMs: performance.now() - t0 });
           if (timings.current.size > 50) timings.current.delete(timings.current.keys().next().value as string);
+          void confirmSend(res.data.id);
         }
         setOutgoing((prev) => {
           const rest = prev.filter((x) => x.id !== localId);
