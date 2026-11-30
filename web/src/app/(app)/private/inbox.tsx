@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertCircle, ArrowLeft, Check, CheckCheck, Clock, Eye, FolderOpen, Trash2, Forward, Loader2, LockOpen, MailOpen, MessageSquarePlus, Mic, Paperclip, Search, Send, UserRound, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Check, CheckCheck, Clock, Eye, Trash2, Forward, Loader2, LockOpen, MailOpen, MessageSquarePlus, Mic, Paperclip, Search, Send, UserRound, X } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { toast } from 'sonner';
@@ -299,8 +299,6 @@ function ChatView({
   const [messages, setMessages] = useState<PrivateMessage[] | null>(null);
   // pesquisa dentro da conversa (como no WhatsApp)
   const [searching, setSearching] = useState(Boolean(seed));
-  // painel de arquivos enviados e recebidos da conversa (fechado por padrão)
-  const [filesOpen, setFilesOpen] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
   const [text, setText] = useState('');
@@ -589,19 +587,6 @@ function ChatView({
           )}
           <button
             type="button"
-            onClick={() => setFilesOpen((v) => !v)}
-            aria-pressed={filesOpen}
-            className={cn(
-              'inline-flex h-8 items-center gap-1 rounded-lg border border-line px-2 text-xs hover:bg-surface-2 hover:text-ink sm:h-7',
-              filesOpen ? 'bg-brand-soft text-brand-text' : 'bg-surface text-ink-2',
-            )}
-            title="Arquivos enviados e recebidos nesta conversa"
-            aria-label="Arquivos da conversa"
-          >
-            <FolderOpen className="h-3.5 w-3.5" /> <span className="hidden lg:inline">Arquivos</span>
-          </button>
-          <button
-            type="button"
             onClick={() => setSearching((v) => !v)}
             aria-pressed={searching}
             className={cn(
@@ -635,7 +620,7 @@ function ChatView({
         </div>
       </div>
 
-      {filesOpen && <PrivateFiles key={chat.id} chatId={chat.id} timeZone={timeZone} contactName={title} />}
+      <PrivateFiles key={chat.id} chatId={chat.id} timeZone={timeZone} contactName={title} />
       {searching && (
         <ChatSearch
           scope="private"
