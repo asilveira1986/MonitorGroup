@@ -164,7 +164,7 @@ begin
   (59, 'Entregue e lida (0068)', to_regclass('public.message_receipts') is not null),
   (60, 'Conversas privadas (0069)', to_regclass('public.private_chats') is not null and to_regprocedure('public.start_private_chat(text,text,text)') is not null),
   (61, 'Conversas privadas: arquivos, reações, editar e apagar (0070)', to_regprocedure('public.request_private_action(uuid,text,text,text)') is not null),
-  (62, 'Conversas privadas: enviar arquivos e citar (0071)', to_regprocedure('public.send_private_message(uuid,text,uuid,jsonb)') is not null),
+  (62, 'Conversas privadas: enviar arquivos e citar (0071)', exists (select 1 from pg_proc where proname = 'send_private_message' and pronamespace = 'public'::regnamespace)),
   (63, 'Sincronizar contatos (0072)', to_regprocedure('public.request_contacts_sync()') is not null),
   (64, 'Contatos com o nome salvo (0073)', to_regprocedure('public.save_wa_contacts(uuid,jsonb)') is not null),
   (65, 'Enviar áudio (0074)', to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb)') is not null
@@ -316,7 +316,8 @@ begin
   (190, 'Reenviar mensagem privada não entregue (0199)', to_regprocedure('public.resend_private_message(uuid,uuid)') is not null),
   (191, 'Reenviar mensagem privada sem tique (0200)', exists (select 1 from pg_proc where proname = 'resend_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%coalesce(wa_status, 0) < 2%')),
   (192, 'Reenvio com o nome do responsável (0201)', exists (select 1 from pg_proc where proname = 'resend_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%v_user%')),
-  (193, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (193, 'Trava de mensagem privada repetida (0202)', exists (select 1 from pg_proc where proname = 'send_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%p_allow_duplicate%')),
+  (194, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -325,7 +326,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -27077,6 +27078,82 @@ grant execute on function public.resend_private_message(uuid, uuid) to authentic
 $mig0201$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0202_private_send_duplicate_guard.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0202', $mig0202$
+-- Envio privado: trava contra a mesma mensagem enviada duas vezes em 8 segundos (p_allow_duplicate libera).
+-- A função antiga (4 parâmetros) sai para não haver duas versões com o mesmo nome.
+drop function if exists public.send_private_message(uuid, text, uuid, jsonb);
+
+create or replace function public.send_private_message(
+  p_chat_id uuid, p_body text default null, p_quoted_message_id uuid default null, p_media jsonb default null,
+  p_allow_duplicate boolean default false
+)
+returns public.private_outgoing
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_chat public.private_chats%rowtype;
+  v_body text := nullif(btrim(coalesce(p_body, '')), '');
+  v_type text := 'text';
+  v_path text;
+  v_row  public.private_outgoing;
+begin
+  if not public.can_use_private_chats() then
+    raise exception 'As conversas privadas não estão liberadas para você nesta empresa.' using errcode = '42501';
+  end if;
+  select * into v_chat from public.private_chats where id = p_chat_id and company_id = public.current_company_id();
+  if not found then
+    raise exception 'Conversa não encontrada.';
+  end if;
+  if p_media is not null then
+    v_path := p_media->>'path';
+    v_type := coalesce(p_media->>'type', 'document');
+    if v_type not in ('image', 'video', 'audio', 'document') then
+      raise exception 'Tipo de arquivo inválido.';
+    end if;
+    -- o arquivo precisa estar na pasta desta conversa
+    if v_path is null or v_path not like v_chat.company_id::text || '/private/' || v_chat.id::text || '/%' then
+      raise exception 'Arquivo inválido.';
+    end if;
+    if coalesce((p_media->>'size')::bigint, 0) > 50 * 1024 * 1024 then
+      raise exception 'O arquivo passa de 50 MB.';
+    end if;
+  elsif v_body is null then
+    raise exception 'Escreva a mensagem.';
+  end if;
+  if length(coalesce(v_body, '')) > 4000 then
+    raise exception 'A mensagem passa de 4000 caracteres.';
+  end if;
+  if p_quoted_message_id is not null
+     and not exists (select 1 from public.private_messages where id = p_quoted_message_id and chat_id = v_chat.id) then
+    raise exception 'A mensagem citada não é desta conversa.';
+  end if;
+
+  -- trava contra envio repetido: a mesma mensagem de texto, da mesma pessoa, na mesma conversa, nos últimos 8 segundos
+  -- (clique duplo, duas abas, reenvio por achar que não foi). Quem quer repetir de propósito confirma na tela.
+  if not p_allow_duplicate and p_media is null and v_body is not null and exists (
+       select 1 from public.private_outgoing o
+        where o.chat_id = v_chat.id and o.created_by = auth.uid() and o.body = v_body
+          and o.message_type = 'text' and o.created_at > now() - interval '8 seconds') then
+    raise exception 'Você acabou de enviar esta mesma mensagem.' using errcode = 'P0001', hint = 'duplicate';
+  end if;
+
+  insert into public.private_outgoing
+    (chat_id, company_id, instance_id, body, created_by, message_type, media_path, media_mime, media_name, media_size,
+     quoted_message_id, voice)
+  values
+    (v_chat.id, v_chat.company_id, v_chat.instance_id, case when v_type = 'audio' then null else v_body end, auth.uid(),
+     v_type, v_path, p_media->>'mime', left(p_media->>'name', 200), (p_media->>'size')::bigint, p_quoted_message_id,
+     v_type = 'audio' and coalesce((p_media->>'voice')::boolean, false))
+  returning * into v_row;
+  return v_row;
+end;
+$$;
+revoke all on function public.send_private_message(uuid, text, uuid, jsonb, boolean) from public, anon;
+grant execute on function public.send_private_message(uuid, text, uuid, jsonb, boolean) to authenticated;
+$mig0202$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -27185,7 +27262,7 @@ from (values
   (59, 'Entregue e lida (0068)', to_regclass('public.message_receipts') is not null),
   (60, 'Conversas privadas (0069)', to_regclass('public.private_chats') is not null and to_regprocedure('public.start_private_chat(text,text,text)') is not null),
   (61, 'Conversas privadas: arquivos, reações, editar e apagar (0070)', to_regprocedure('public.request_private_action(uuid,text,text,text)') is not null),
-  (62, 'Conversas privadas: enviar arquivos e citar (0071)', to_regprocedure('public.send_private_message(uuid,text,uuid,jsonb)') is not null),
+  (62, 'Conversas privadas: enviar arquivos e citar (0071)', exists (select 1 from pg_proc where proname = 'send_private_message' and pronamespace = 'public'::regnamespace)),
   (63, 'Sincronizar contatos (0072)', to_regprocedure('public.request_contacts_sync()') is not null),
   (64, 'Contatos com o nome salvo (0073)', to_regprocedure('public.save_wa_contacts(uuid,jsonb)') is not null),
   (65, 'Enviar áudio (0074)', to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb)') is not null
@@ -27337,6 +27414,7 @@ from (values
   (190, 'Reenviar mensagem privada não entregue (0199)', to_regprocedure('public.resend_private_message(uuid,uuid)') is not null),
   (191, 'Reenviar mensagem privada sem tique (0200)', exists (select 1 from pg_proc where proname = 'resend_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%coalesce(wa_status, 0) < 2%')),
   (192, 'Reenvio com o nome do responsável (0201)', exists (select 1 from pg_proc where proname = 'resend_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%v_user%')),
-  (193, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (193, 'Trava de mensagem privada repetida (0202)', exists (select 1 from pg_proc where proname = 'send_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%p_allow_duplicate%')),
+  (194, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
