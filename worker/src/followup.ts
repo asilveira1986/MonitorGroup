@@ -335,6 +335,44 @@ function closedByAck(ordered: FollowupMessage[], i: number, deliveryPhrases: str
   return endsWithAck;
 }
 
+/** A mensagem `i` do cliente responde à equipe: o que veio antes (pulando as outras mensagens recentes do mesmo cliente) é da equipe. */
+function answersTeam(ordered: FollowupMessage[], i: number): boolean {
+  const m = ordered[i];
+  let k = i - 1;
+  while (k >= 0 && !ordered[k].fromTeam && sameSender(ordered[k], m) && m.at - ordered[k].at <= CONFIRM_WINDOW_MS) k--;
+  return k >= 0 && ordered[k].fromTeam;
+}
+
+/** Mensagem do cliente que abre concordando ou confirmando ("Agendado, ...", "Confirmado, estaremos presentes", "Ciente"). */
+const CONFIRM_OPENERS = [
+  'agendado', 'agendada', 'confirmado', 'confirmada', 'confirmo', 'combinado', 'fechado', 'fechada', 'ciente', 'anotado', 'anotada',
+  'certo', 'ok', 'okay', 'beleza', 'blz', 'perfeito', 'perfeita', 'otimo', 'otima', 'show', 'entendido', 'entendi', 'positivo',
+  'tranquilo', 'joia', 'concordo', 'estarei', 'estaremos', 'presente', 'presentes', 'valeu', 'obrigado', 'obrigada', 'de acordo',
+  'tudo certo', 'tudo bem', 'sem problema', 'sem problemas', 'ta bom', 'esta bem', 'com certeza', 'bacana', 'maravilha', 'excelente',
+];
+/** Palavras de prazo, urgência ou reclamação: depois de concordar, a mensagem ainda chama a equipe ("Ok, o prazo vence hoje", "Certo, mas ninguém responde"). */
+const CONFIRM_BLOCKERS = new Set([
+  'prazo', 'prazos', 'vence', 'vencem', 'vencimento', 'vencido', 'vencida', 'cobrar', 'cobranca', 'reclamar', 'reclamacao', 'insatisfeito',
+  'insatisfeita', 'ruim', 'pessimo', 'demora', 'demorando', 'demorou', 'parado', 'parada', 'sumiu', 'ninguem', 'responde', 'responderam',
+]);
+/** Quanto o cliente pode escrever depois de concordar sem que a equipe precise ler: acima disto já é outro assunto. */
+const MAX_CONFIRM_STATEMENT = 240;
+
+/**
+ * Resposta do cliente à equipe que concorda ou confirma e só informa, sem pedir nada: "Agendado, pessoal, as maiores dúvidas serão
+ * sobre nosso banco de horas e a nova lei" (resposta ao convite de uma reunião), "Confirmado, estaremos presentes", "Ciente".
+ * Não pede resposta da empresa. Continua pendente com pergunta, pedido, problema, cobrança, "mas/não", entrega ou mensagem longa
+ * ("Combinado, mas preciso de outro horário", "Certo, e o valor?", "Ok, aguardo o contrato").
+ */
+export function confirmsAndInforms(type: string, body: string | null | undefined, deliveryPhrases: string[] = DEFAULT_DELIVERY_PHRASES): boolean {
+  const text0 = (body ?? '').trim();
+  if (type !== 'text' || !text0 || text0.length > MAX_CONFIRM_STATEMENT || text0.includes('?')) return false;
+  const text = ` ${normalize(text0)} `;
+  if (!CONFIRM_OPENERS.some((o) => text.startsWith(` ${o} `))) return false;
+  if (findPhrase(text, CLIENT_ASKS) || findPhrase(text, deliveryPhrases)) return false;
+  return !text.split(' ').some((w) => NOT_PLAIN.has(w) || CONFIRM_BLOCKERS.has(w));
+}
+
 export function classifyFollowup(messages: FollowupMessage[], opts: FollowupOptions): FollowupResult {
   const requestPhrases = opts.requestPhrases?.length ? opts.requestPhrases : DEFAULT_REQUEST_PHRASES;
   const deliveryPhrases = opts.deliveryPhrases?.length ? opts.deliveryPhrases : DEFAULT_DELIVERY_PHRASES;
@@ -421,6 +459,12 @@ export function classifyFollowup(messages: FollowupMessage[], opts: FollowupOpti
     // anexo sem texto ou resposta curta que o cliente fecha logo em seguida com uma confirmação ("Tudo certo", "Obrigado"), depois de
     // uma mensagem da equipe que não lhe pediu nada: ele só respondeu/confirmou. Se a equipe pediu algo (status 'client'), o anexo é a entrega pedida e conta, abaixo.
     if (s.status !== 'client' && closedByAck(ordered, i, deliveryPhrases)) {
+      held.push(m.id);
+      continue;
+    }
+    // o cliente responde à equipe concordando/confirmando e só informando, sem pedir nada ("Agendado, ... as dúvidas serão sobre X"):
+    // não pede resposta da empresa, mesmo sozinho (sem uma confirmação depois). Se a equipe pediu algo ao cliente, vale a regra abaixo.
+    if (s.status !== 'client' && answersTeam(ordered, i) && confirmsAndInforms(m.type, m.body, deliveryPhrases)) {
       held.push(m.id);
       continue;
     }
