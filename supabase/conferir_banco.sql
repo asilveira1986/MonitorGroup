@@ -248,6 +248,7 @@ from (values
   (186, 'Histórico de desconexões dos números (0195)', to_regclass('public.whatsapp_connection_log') is not null),
   (187, 'Nova conversa reaproveita a conversa que a pessoa já tem (0196)', coalesce(pg_get_functiondef('public.start_private_chat(text,text,text)'::regprocedure) like '%0196%', false)),
   (188, 'Limpeza das conversas privadas vazias duplicadas (0197)', to_regprocedure('public.cleanup_empty_duplicate_private_chats()') is not null),
-  (189, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (189, 'Mensagens por período no dashboard (0198)', to_regprocedure('public.messages_by_period(timestamptz,timestamptz,uuid,text,text,uuid)') is not null),
+  (190, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

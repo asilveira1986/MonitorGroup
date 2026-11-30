@@ -313,7 +313,8 @@ begin
   (186, 'Histórico de desconexões dos números (0195)', to_regclass('public.whatsapp_connection_log') is not null),
   (187, 'Nova conversa reaproveita a conversa que a pessoa já tem (0196)', coalesce(pg_get_functiondef('public.start_private_chat(text,text,text)'::regprocedure) like '%0196%', false)),
   (188, 'Limpeza das conversas privadas vazias duplicadas (0197)', to_regprocedure('public.cleanup_empty_duplicate_private_chats()') is not null),
-  (189, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (189, 'Mensagens por período no dashboard (0198)', to_regprocedure('public.messages_by_period(timestamptz,timestamptz,uuid,text,text,uuid)') is not null),
+  (190, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -322,7 +323,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -10391,6 +10392,79 @@ notify pgrst, 'reload schema';
 $mig0197$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0198_messages_by_period.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0198', $mig0198$
+-- =====================================================================
+-- Quantidade de mensagens por período (Dashboard › "Mensagens por período").
+--
+-- messages_by_period(): mensagens recebidas (do cliente) e enviadas (da equipe) agrupadas por dia ou por hora, no fuso da
+-- empresa, dos grupos monitorados ('grupos') ou das conversas privadas ('privado'). Só as de quem pode ver (as permissões das
+-- tabelas valem: a função roda com as permissões de quem pede). Não conta mensagem apagada, oculta nem técnica (reação,
+-- protocolo...). Devolve só os períodos com mensagem; a tela preenche os vazios com zero.
+-- =====================================================================
+
+create or replace function public.messages_by_period(
+  p_from timestamptz,
+  p_to timestamptz,
+  p_group_id uuid default null,
+  p_origin text default 'grupos',
+  p_bucket text default 'day',
+  p_user uuid default null
+)
+returns jsonb
+language plpgsql stable set search_path = public as $$
+declare
+  v_tz text;
+  v_unit text := case when p_bucket = 'hour' then 'hour' else 'day' end;
+  v_rows jsonb;
+begin
+  select coalesce(nullif(timezone, ''), 'America/Sao_Paulo') into v_tz
+    from public.app_settings where company_id = public.current_company_id();
+  v_tz := coalesce(v_tz, 'America/Sao_Paulo');
+
+  if p_origin = 'privado' then
+    select coalesce(jsonb_agg(jsonb_build_object('at', b.at, 'received', b.received, 'sent', b.sent) order by b.at), '[]'::jsonb)
+      into v_rows
+      from (
+        select to_char(date_trunc(v_unit, m.sent_at at time zone v_tz), 'YYYY-MM-DD"T"HH24:MI') as at,
+               (count(*) filter (where not m.from_me))::int as received,
+               (count(*) filter (where m.from_me))::int as sent
+          from public.private_messages m
+          join public.private_chats c on c.id = m.chat_id
+         where m.sent_at >= p_from and m.sent_at < p_to
+           and m.deleted_at is null and m.hidden_at is null
+           and not public.is_technical_message_type(m.message_type)
+           and (p_user is null or c.assigned_to = p_user)
+         group by 1
+      ) b;
+  else
+    select coalesce(jsonb_agg(jsonb_build_object('at', b.at, 'received', b.received, 'sent', b.sent) order by b.at), '[]'::jsonb)
+      into v_rows
+      from (
+        select to_char(date_trunc(v_unit, m.sent_at at time zone v_tz), 'YYYY-MM-DD"T"HH24:MI') as at,
+               (count(*) filter (where not m.from_team))::int as received,
+               (count(*) filter (where m.from_team))::int as sent
+          from public.messages m
+          join public.groups g on g.id = m.group_id
+         where m.sent_at >= p_from and m.sent_at < p_to
+           and g.monitored and g.removed_at is null
+           and m.deleted_at is null and m.hidden_at is null
+           and not public.is_technical_message_type(m.message_type)
+           and (p_group_id is null or m.group_id = p_group_id)
+         group by 1
+      ) b;
+  end if;
+
+  return jsonb_build_object('bucket', v_unit, 'timezone', v_tz, 'rows', v_rows);
+end;
+$$;
+revoke all on function public.messages_by_period(timestamptz, timestamptz, uuid, text, text, uuid) from public, anon;
+grant execute on function public.messages_by_period(timestamptz, timestamptz, uuid, text, text, uuid) to authenticated;
+
+notify pgrst, 'reload schema';
+$mig0198$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -10647,6 +10721,7 @@ from (values
   (186, 'Histórico de desconexões dos números (0195)', to_regclass('public.whatsapp_connection_log') is not null),
   (187, 'Nova conversa reaproveita a conversa que a pessoa já tem (0196)', coalesce(pg_get_functiondef('public.start_private_chat(text,text,text)'::regprocedure) like '%0196%', false)),
   (188, 'Limpeza das conversas privadas vazias duplicadas (0197)', to_regprocedure('public.cleanup_empty_duplicate_private_chats()') is not null),
-  (189, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (189, 'Mensagens por período no dashboard (0198)', to_regprocedure('public.messages_by_period(timestamptz,timestamptz,uuid,text,text,uuid)') is not null),
+  (190, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

@@ -1,4 +1,4 @@
-import { AlertTriangle, Download, FileBarChart } from 'lucide-react';
+import { AlertTriangle, BarChart3, Download, FileBarChart } from 'lucide-react';
 import Link from 'next/link';
 import { DataTable, IndicatorView } from '@/components/indicators/views';
 import { Card, EmptyState, PageHeader } from '@/components/ui';
@@ -49,7 +49,17 @@ export default async function ReportsPage({ searchParams }: PageProps<'/reports'
       <PageHeader
         title="Relatórios"
         description="Os indicadores ativos em formato de tabela, prontos para exportar. Use os mesmos filtros do dashboard."
-        action={<DashboardFilters groups={groups} members={members} today={today} />}
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/reports/messages"
+              className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-sm font-medium text-ink-2 hover:bg-surface-2 hover:text-ink sm:h-9"
+            >
+              <BarChart3 className="h-4 w-4" aria-hidden /> Mensagens por período
+            </Link>
+            <DashboardFilters groups={groups} members={members} today={today} />
+          </div>
+        }
       />
 
       {error ? (
