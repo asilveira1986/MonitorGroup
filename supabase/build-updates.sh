@@ -254,7 +254,8 @@ CHECKS=$(cat <<'SQL'
   (191, 'Reenviar mensagem privada sem tique (0200)', exists (select 1 from pg_proc where proname = 'resend_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%coalesce(wa_status, 0) < 2%')),
   (192, 'Reenvio com o nome do responsável (0201)', exists (select 1 from pg_proc where proname = 'resend_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%v_user%')),
   (193, 'Trava de mensagem privada repetida (0202)', exists (select 1 from pg_proc where proname = 'send_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%p_allow_duplicate%')),
-  (194, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (194, 'Medição do atraso no envio (0203)', to_regprocedure('public.private_send_timing_stats(integer)') is not null),
+  (195, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 SQL
 )
 VERSIONS=$(ls migrations | grep -E '^0[0-9]{3}_' | grep -v '^0001_' | cut -c1-4 | paste -sd, -)
