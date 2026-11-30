@@ -203,6 +203,8 @@ export class WhatsAppManager {
   private senderNames = new Map<string, { name: string; at: number }>();
   /** endereço certo de cada número brasileiro (com ou sem o 9), achado no WhatsApp: ver jid-resolve.ts */
   private jidCache = new JidCache();
+  /** último resumo do reenvio por número, para o log não repetir a mesma linha a cada ciclo */
+  private redeliverSummary = new Map<string, string>();
   /** envio imediato (outbox-fast.ts): um atendimento por vez para cada número, com as etapas pedidas */
   private outboxRunner = new SerialRunner<unknown>();
   private wantedStages = new WantedStages();
@@ -2767,12 +2769,15 @@ export class WhatsAppManager {
         .in('wa_message_id', rows.map((r) => r.wa_message_id));
       const byWaId = new Map(((msgs ?? []) as { wa_message_id: string; wa_status: number | null; deleted_at: string | null; hidden_at: string | null }[]).map((m) => [m.wa_message_id, m]));
       let sentNow = 0;
+      // resumo do ciclo (vai para o log quando há candidatas): por que cada mensagem foi ou não reenviada
+      const tally = { candidatas: 0, conversaSeguiu: 0, mesmoEndereco: 0, reenviadas: 0, falhas: 0 };
       for (const row of rows) {
         if (sentNow >= 20) break;
         const m = byWaId.get(row.wa_message_id);
         if (!m) continue;
         const base = { marked: false, chatJid: row.private_chats.jid, sentAt: row.sent_at, status: m.wa_status, gone: Boolean(m.deleted_at || m.hidden_at) };
         if (!needsRedelivery({ ...base, movedOn: false }, Date.now())) continue;
+        tally.candidatas += 1;
         // a conversa já seguiu depois desta mensagem? Sim se o cliente escreveu depois, ou se uma mensagem da equipe chegou (entregue/lida).
         // Mensagens da equipe que também não chegaram não contam: todas as que falharam são reenviadas, na ordem
         const { data: later } = await db
@@ -2784,18 +2789,31 @@ export class WhatsAppManager {
           .is('hidden_at', null)
           .or('from_me.eq.false,wa_status.gte.3')
           .limit(1);
-        if (later?.length) continue;
+        if (later?.length) {
+          tally.conversaSeguiu += 1;
+          continue;
+        }
         try {
           const to = await resolveDestination({ jid: row.private_chats.jid, strict: false, cache: this.jidCache, lookup: (phone) => session.sock.onWhatsApp(phone) });
-          if (to === row.private_chats.jid) continue; // foi para o endereço certo: só espera o cliente
+          if (to === row.private_chats.jid) {
+            tally.mesmoEndereco += 1; // foi para o endereço certo (ou o WhatsApp não conhece outro): só espera o cliente
+            continue;
+          }
           await this.redeliverRow(session, row, to);
           await db.from('private_outgoing').update({ error: `Reenviada ao endereço certo do WhatsApp em ${new Date().toISOString()}` }).eq('id', row.id);
           logger.info({ id: row.id, waId: row.wa_message_id, de: row.private_chats.jid, para: to }, 'mensagem privada reenviada ao endereço certo');
           sentNow += 1;
+          tally.reenviadas += 1;
           await new Promise((r) => setTimeout(r, 1500));
         } catch (err) {
+          tally.falhas += 1;
           logger.warn({ err, id: row.id }, 'falha ao reenviar a mensagem privada ao endereço certo; tenta de novo no próximo ciclo');
         }
+      }
+      const summary = JSON.stringify(tally);
+      if (tally.candidatas && this.redeliverSummary.get(session.instanceId) !== summary) {
+        this.redeliverSummary.set(session.instanceId, summary);
+        logger.info({ instanceId: session.instanceId, ...tally }, 'mensagens do endereço errado: resumo do ciclo de reenvio');
       }
     }
   }

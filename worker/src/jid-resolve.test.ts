@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isBrazilianPhoneJid, JidCache, needsRedelivery, resolveDestination } from './jid-resolve.ts';
+import { brazilianVariants, isBrazilianPhoneJid, JidCache, needsRedelivery, resolveDestination } from './jid-resolve.ts';
 
-const WITH_9 = '5551996250257@s.whatsapp.net'; // como a conversa guardou
-const REAL = '555196250257@s.whatsapp.net'; // como o WhatsApp conhece (conta antiga, sem o 9)
+const WITH_9 = '5511987654321@s.whatsapp.net'; // como a conversa guardou
+const REAL = '551187654321@s.whatsapp.net'; // como o WhatsApp conhece (conta antiga, sem o 9)
 
 const counter = (answer: unknown) => {
   const calls: string[] = [];
@@ -28,7 +28,7 @@ test('conversa com histórico e número com o 9 a mais: manda para o endereço q
   const { calls, lookup } = counter([{ exists: true, jid: REAL }]);
   const to = await resolveDestination({ jid: WITH_9, strict: false, cache, lookup });
   assert.equal(to, REAL);
-  assert.deepEqual(calls, ['5551996250257']);
+  assert.deepEqual(calls, ['5511987654321']);
 });
 
 test('o endereço achado fica guardado: as próximas mensagens não consultam de novo', async () => {
@@ -104,4 +104,37 @@ test('quais mensagens valem ser reenviadas ao endereço certo', () => {
   // a conversa já seguiu (o cliente respondeu ou uma mensagem da equipe chegou depois): não reenvia a antiga
   assert.equal(needsRedelivery({ ...base, movedOn: true }, now), false);
   assert.equal(needsRedelivery({ ...base, sentAt: '2026-11-23T15:00:01Z' }, now), true, 'dentro dos 7 dias');
+});
+
+test('as duas formas de um celular brasileiro (com e sem o 9)', () => {
+  assert.deepEqual(brazilianVariants(WITH_9), [WITH_9, REAL]);
+  assert.deepEqual(brazilianVariants(REAL), [REAL, WITH_9]);
+  assert.deepEqual(brazilianVariants('555133334444@s.whatsapp.net'), ['555133334444@s.whatsapp.net'], 'fixo: sem variante');
+  assert.deepEqual(brazilianVariants('14155550123@s.whatsapp.net'), ['14155550123@s.whatsapp.net']);
+  assert.deepEqual(brazilianVariants('123456789012@lid'), ['123456789012@lid']);
+});
+
+test('se o WhatsApp só conhece a outra forma do número, acha por ela (caso Juci: guardado com o 9, conta sem o 9)', async () => {
+  const cache = new JidCache();
+  const calls: string[] = [];
+  const lookup = async (phone: string) => {
+    calls.push(phone);
+    // só a forma sem o 9 existe no WhatsApp; a outra não volta nada (onWhatsApp filtra o que não existe)
+    return phone === '551187654321' ? [{ exists: true, jid: REAL }] : [];
+  };
+  assert.equal(await resolveDestination({ jid: WITH_9, strict: false, cache, lookup }), REAL);
+  assert.deepEqual(calls, ['5511987654321', '551187654321']);
+  // guardado: a próxima não consulta
+  assert.equal(await resolveDestination({ jid: WITH_9, strict: false, cache, lookup }), REAL);
+  assert.equal(calls.length, 2);
+  // a consulta de uma forma falhar não impede de achar pela outra
+  let n = 0;
+  const flaky = async () => {
+    n += 1;
+    if (n === 1) throw new Error('falhou');
+    return [{ exists: true, jid: REAL }];
+  };
+  assert.equal(await resolveDestination({ jid: '5551998887777@s.whatsapp.net', strict: false, cache: new JidCache(), lookup: flaky }), REAL);
+  // conversa nova: nenhuma forma existe -> erro de número sem WhatsApp
+  await assert.rejects(() => resolveDestination({ jid: WITH_9, strict: true, cache: new JidCache(), lookup: async () => [] }), /não tem WhatsApp/);
 });
