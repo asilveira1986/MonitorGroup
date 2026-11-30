@@ -35,6 +35,7 @@ import { processDemandSignals } from './demands.js';
 import { contactName, isPrivateJid, privateEnabled, saveContacts } from './private.js';
 import { selfReadIds } from './receipts.js';
 import { ackErrorCode, ERROR_STATUS, privateFailureAlert, retryDelayMs, shouldRetrySend } from './delivery.js';
+import { JidCache, resolveDestination } from './jid-resolve.js';
 import { ALL_STAGES, DelayStats, realtimeRetryMs, SerialRunner, STAGE_OF_TABLE, STALE_PENDING_MS, WantedStages, type OutboxStage } from './outbox-fast.js';
 import { audioContent } from './audio.js';
 import { chooseProfile, isPaired, type MonitorCreds } from './connection-profile.js';
@@ -200,6 +201,8 @@ export class WhatsAppManager {
   /** mensagens privadas que já geraram o alerta de não entregue (um só por mensagem) */
   private failureAlerted = new Set<string>();
   private senderNames = new Map<string, { name: string; at: number }>();
+  /** endereço certo de cada número brasileiro (com ou sem o 9), achado no WhatsApp: ver jid-resolve.ts */
+  private jidCache = new JidCache();
   /** envio imediato (outbox-fast.ts): um atendimento por vez para cada número, com as etapas pedidas */
   private outboxRunner = new SerialRunner<unknown>();
   private wantedStages = new WantedStages();
@@ -2599,8 +2602,10 @@ export class WhatsAppManager {
           .select('id, chat_id, wa_message_id, from_me, body, original_body, sent_at, private_chats!inner(jid)')
           .eq('id', row.message_id)
           .maybeSingle();
-        const jid = (m as { private_chats?: { jid: string } } | null)?.private_chats?.jid;
-        if (!m || !jid) throw new Error('Mensagem não encontrada.');
+        const chatJid = (m as { private_chats?: { jid: string } } | null)?.private_chats?.jid;
+        if (!m || !chatJid) throw new Error('Mensagem não encontrada.');
+        // editar/apagar/reagir vão para o mesmo endereço em que a mensagem foi enviada (o do WhatsApp, com ou sem o 9)
+        const jid = await resolveDestination({ jid: chatJid, strict: false, cache: this.jidCache, lookup: (phone) => session.sock.onWhatsApp(phone) });
         const key = { remoteJid: jid, id: m.wa_message_id as string, fromMe: Boolean(m.from_me) };
         const now = new Date().toISOString();
         if (row.action === 'edit') {
@@ -2767,14 +2772,15 @@ export class WhatsAppManager {
       const waited = t0 - new Date(row.created_at as string).getTime();
       this.delayStats.record(waited);
       try {
-        let to = chat.jid;
-        // só confere se o número tem WhatsApp quando a conversa ainda não tem nenhuma mensagem (número novo digitado no painel):
-        // com histórico, o número já se provou válido, e a consulta ao WhatsApp a cada envio era a etapa mais lenta
-        if (to.endsWith('@s.whatsapp.net') && !chat.last_message_at) {
-          const [found] = (await session.sock.onWhatsApp(to.split('@')[0])) ?? [];
-          if (!found?.exists) throw new Error('Este número não tem WhatsApp.');
-          to = jidNormalizedUser(found.jid);
-        }
+        // o endereço como o WhatsApp conhece (celular brasileiro com ou sem o 9: mandar para o errado não dá erro, só não entrega).
+        // Conversa nova confere sempre; com histórico, só os números brasileiros, e o achado fica guardado por conversa
+        // (a consulta não se repete a cada mensagem). Ver jid-resolve.ts
+        const to = await resolveDestination({
+          jid: chat.jid,
+          strict: !chat.last_message_at,
+          cache: this.jidCache,
+          lookup: (phone) => session.sock.onWhatsApp(phone),
+        });
         const tChecked = Date.now();
         session.outbox.set(waId, await this.senderLabel((row.created_by as string | null) ?? null));
         // resposta citando uma mensagem (0071)
