@@ -117,7 +117,7 @@ const REQUEST_WORDS = new Set([
   'quando', 'como', 'qual', 'quais', 'onde', 'porque', 'porq', 'pq', 'favor', 'solicito', 'solicitar', 'gostaria', 'queria',
   'quero', 'mas', 'porem', 'entretanto', 'contudo', 'problema', 'erro', 'urgente', 'ainda', 'falta', 'faltou', 'faltando',
   'nao', 'nada', 'envia', 'enviar', 'enviem', 'manda', 'mandar', 'mande', 'verificar', 'verifica', 'verificam', 'ajudar',
-  'duvida', 'duvidas', 'pergunta', 'aguardando', 'retorno', 'prazo', 'cade', 'novidade', 'novidades', 'outra', 'outro',
+  'duvida', 'duvidas', 'pergunta', 'aguardando', 'aguardo', 'aguardamos', 'segue', 'seguem', 'anexo', 'anexei', 'enviei', 'mandei', 'ninguem', 'responde', 'responderam', 'demora', 'demorando', 'parado', 'sumiu', 'vence', 'vencem', 'vencimento', 'retorno', 'prazo', 'cade', 'novidade', 'novidades', 'outra', 'outro',
 ]);
 
 /**

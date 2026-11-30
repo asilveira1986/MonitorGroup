@@ -476,3 +476,46 @@ test('mensagens do mesmo segundo valem na ordem em que chegaram: a frase curta e
   assert.equal(r.status, 'resolved');
   assert.ok(r.heldIds?.includes(stmt.id));
 });
+
+test('cliente responde ao convite da equipe concordando e informando, sem pedir nada: não fica pendente (caso "Agendado, pessoal...")', () => {
+  const invite = 'Reunião escala 5x2\nSegunda-feira, 30 de novembro · 11:00 – 11:30am\nComo participar do Google Meet\nLink da videochamada: https://meet.google.com/fby-ecsz-wyw';
+  const replies = [
+    'Agendado, pessoal, as maiores dúvidas serão sobre nosso banco de horas e a nova lei',
+    'Agendado',
+    'Confirmado, estaremos presentes',
+    'Ciente',
+    'Anotado, vamos aguardar a reunião',
+    'Estarei lá',
+    'De acordo',
+  ];
+  for (const reply of replies) {
+    const msgs = [team(invite, 0), client(reply, 5)];
+    const r = run(msgs);
+    assert.notEqual(r.status, 'company', reply);
+    assert.deepEqual(r.heldIds, [msgs[1].id], reply);
+  }
+});
+
+test('concordou mas pediu, perguntou, cobrou ou mudou de assunto: continua pendente da empresa', () => {
+  const invite = 'Reunião escala 5x2, segunda-feira, 11:00';
+  const replies = [
+    'Combinado, mas preciso de outro horário',
+    'Certo, e o valor?',
+    'Posso levar mais uma pessoa?',
+    'Ok, aguardo o contrato',
+    'Agendado. Quando recebemos a minuta?',
+    'Ciente, mas não recebi o documento',
+    'Ok, o prazo vence hoje',
+    'Certo, ninguém responde há dias',
+    'Fechado, segue o contrato assinado',
+    `Agendado, ${'texto longo sobre outro assunto que a equipe precisa ler '.repeat(6)}`,
+  ];
+  for (const reply of replies) {
+    const r = run([team(invite, 0), client(reply, 5)]);
+    assert.equal(r.status, 'company', reply);
+  }
+});
+
+test('só vale como resposta à equipe: a confirmação sem mensagem da equipe antes continua pendente', () => {
+  assert.equal(run([client('Agendado, as dúvidas serão sobre o banco de horas', 0)]).status, 'company');
+});
