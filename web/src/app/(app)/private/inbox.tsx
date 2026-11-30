@@ -248,7 +248,10 @@ function Quoted({ target }: { target: PrivateMessage | undefined }) {
   );
 }
 
-function StatusTicks({ status, onResend }: { status: number | null; onResend?: () => void }) {
+/** Minutos sem nenhum tique para oferecer o reenvio manual. */
+const UNCONFIRMED_MINUTES = 5;
+
+function StatusTicks({ status, onResend, unconfirmed }: { status: number | null; onResend?: () => void; unconfirmed?: boolean }) {
   // 0 = o WhatsApp recusou a mensagem (e o reenvio automático não resolveu): o cliente não recebeu
   if (status === 0) {
     return (
@@ -258,7 +261,15 @@ function StatusTicks({ status, onResend }: { status: number | null; onResend?: (
       </span>
     );
   }
-  if (!status || status < 2) return null;
+  if (!status || status < 2) {
+    if (!unconfirmed || !onResend) return null;
+    return (
+      <span className="inline-flex items-center gap-1 text-[9px] font-semibold text-muted" title="O WhatsApp ainda não confirmou o envio desta mensagem. Se o cliente não recebeu, envie de novo.">
+        <Clock className="h-3.5 w-3.5" aria-hidden /> Sem confirmação
+        <ResendButton onClick={onResend} />
+      </span>
+    );
+  }
   const Icon = status >= 3 ? CheckCheck : Check;
   return <Icon className={cn('h-3.5 w-3.5', status >= 4 ? 'text-sky-500' : 'text-muted')} aria-label={status >= 4 ? 'lida' : status >= 3 ? 'entregue' : 'enviada'} />;
 }
@@ -313,6 +324,12 @@ function ChatView({
   const [text, setText] = useState('');
   const [pending, start] = useTransition();
   const loadedFor = useRef<string | null>(null);
+  // relógio da tela (a cada minuto) para saber há quanto tempo a mensagem está sem tique
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
   const resend = (target: { outgoingId?: string; messageId?: string }) =>
     start(async () => {
       const r = await resendPrivateMessage(target);
@@ -757,7 +774,7 @@ function ChatView({
                         </span>
                       )}
                       <span className="tabular">{formatTime(m.sent_at, timeZone)}</span>
-                      {m.from_me && !m.deleted_at && <StatusTicks status={m.wa_status} onResend={() => resend({ messageId: m.id })} />}
+                      {m.from_me && !m.deleted_at && <StatusTicks status={m.wa_status} unconfirmed={now - new Date(m.sent_at).getTime() > UNCONFIRMED_MINUTES * 60_000} onResend={() => resend({ messageId: m.id })} />}
                     </p>
                   </div>
                 </div>
