@@ -15,6 +15,7 @@ import { useRealtime } from '@/lib/use-realtime';
 import { VoiceRecorder, type VoiceClip } from '@/components/voice-recorder';
 import { Avatar } from '@/components/avatar';
 import { useRegisterGallery } from '@/lib/image-gallery';
+import { PrivateFiles } from './private-files';
 import { waFormat } from '@/components/wa-text';
 import { ContactCards } from '@/components/contact-cards';
 import { assignPrivateChat, deletePrivateChat, markPrivateChatRead, markPrivateChatUnread, preparePrivateUpload, sendPrivateContact, sendPrivateMessage, startPrivateChat, type PrivateMedia as PrivateMediaInput } from './actions';
@@ -619,6 +620,7 @@ function ChatView({
         </div>
       </div>
 
+      <PrivateFiles key={chat.id} chatId={chat.id} timeZone={timeZone} contactName={title} />
       {searching && (
         <ChatSearch
           scope="private"
