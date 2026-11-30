@@ -327,6 +327,16 @@ function ChatView({
   const [text, setText] = useState('');
   const [pending, start] = useTransition();
   const loadedFor = useRef<string | null>(null);
+  // medição do atraso (0203): do clique até a mensagem aparecer enviada; vai para o banco sem atrapalhar o envio
+  const timings = useRef(new Map<string, { t0: number; actionMs: number; waId?: string }>());
+  const seenAt = useRef(new Map<string, number>());
+  const reportTiming = (outId: string, waId: string) => {
+    const t = timings.current.get(outId);
+    const seen = seenAt.current.get(waId);
+    if (!t || seen === undefined) return;
+    timings.current.delete(outId);
+    void createClient().rpc('report_private_send_timing', { p_outgoing_id: outId, p_action_ms: Math.round(t.actionMs), p_seen_ms: Math.round(seen - t.t0) });
+  };
   const lastSent = useRef<{ chatId: string; body: string; at: number } | null>(null);
   // relógio da tela (a cada minuto) para saber há quanto tempo a mensagem está sem tique
   const [now, setNow] = useState(() => Date.now());
@@ -380,6 +390,11 @@ function ChatView({
       .on('postgres_changes', { event: '*', schema: 'public', table: 'private_messages', filter: `chat_id=eq.${chat.id}` }, (payload) => {
         const m = payload.new as PrivateMessage;
         if (!m?.id) return;
+        if (m.from_me && m.wa_message_id && !seenAt.current.has(m.wa_message_id)) {
+          seenAt.current.set(m.wa_message_id, performance.now());
+          if (seenAt.current.size > 50) seenAt.current.delete(seenAt.current.keys().next().value as string);
+          for (const [outId, t] of timings.current) if (t.waId === m.wa_message_id) reportTiming(outId, m.wa_message_id);
+        }
         setMessages((prev) => {
           const list = prev ?? [];
           const i = list.findIndex((x) => x.id === m.id);
@@ -391,6 +406,11 @@ function ChatView({
       .on('postgres_changes', { event: '*', schema: 'public', table: 'private_outgoing', filter: `chat_id=eq.${chat.id}` }, (payload) => {
         const o = payload.new as Outgoing;
         if (!o?.id) return;
+        const timing = timings.current.get(o.id);
+        if (timing && o.wa_message_id) {
+          timing.waId = o.wa_message_id;
+          reportTiming(o.id, o.wa_message_id);
+        }
         setOutgoing((prev) => {
           const rest = prev.filter((x) => x.id !== o.id);
           return o.status === 'sent' ? rest : [...rest, o];
@@ -453,6 +473,7 @@ function ChatView({
     if (!body && !files.length) return;
     const queue = [...files];
     const quotedId = replyTo?.id ?? null;
+    const t0 = performance.now();
     // a mesma mensagem de texto de novo em poucos segundos: costuma ser clique duplo ou "não vi que foi"
     let allowDuplicate = false;
     if (!queue.length) {
@@ -476,6 +497,10 @@ function ChatView({
         // outra aba ou outra pessoa acabou de mandar o mesmo texto (a trava do banco avisou): pergunta antes de repetir
         if (!res.ok && res.duplicate && window.confirm('Esta mesma mensagem acabou de ser enviada. Enviar de novo?')) {
           res = await sendPrivateMessage(chat.id, body, { quotedId, media: null, allowDuplicate: true });
+        }
+        if (res.ok && res.data) {
+          timings.current.set(res.data.id, { t0, actionMs: performance.now() - t0 });
+          if (timings.current.size > 50) timings.current.delete(timings.current.keys().next().value as string);
         }
         setOutgoing((prev) => {
           const rest = prev.filter((x) => x.id !== localId);

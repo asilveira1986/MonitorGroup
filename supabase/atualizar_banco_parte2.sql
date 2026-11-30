@@ -318,7 +318,8 @@ begin
   (191, 'Reenviar mensagem privada sem tique (0200)', exists (select 1 from pg_proc where proname = 'resend_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%coalesce(wa_status, 0) < 2%')),
   (192, 'Reenvio com o nome do responsável (0201)', exists (select 1 from pg_proc where proname = 'resend_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%v_user%')),
   (193, 'Trava de mensagem privada repetida (0202)', exists (select 1 from pg_proc where proname = 'send_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%p_allow_duplicate%')),
-  (194, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (194, 'Medição do atraso no envio (0203)', to_regprocedure('public.private_send_timing_stats(integer)') is not null),
+  (195, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -327,7 +328,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -10715,6 +10716,70 @@ grant execute on function public.send_private_message(uuid, text, uuid, jsonb, b
 $mig0202$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0203_send_timing.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0203', $mig0203$
+-- Medição do atraso no envio de mensagens privadas, etapa por etapa:
+--   servidor  = do clique até a ação responder (Vercel + banco)             -> client_action_ms (medido no navegador)
+--   fila      = do envio gravado até o worker pegar                         -> picked_at - created_at
+--   whatsapp  = do worker pegar até o WhatsApp aceitar a mensagem           -> sent_at - picked_at
+--   total     = do clique até a mensagem aparecer na tela como enviada      -> client_seen_ms (medido no navegador)
+alter table public.private_outgoing
+  add column if not exists picked_at timestamptz,
+  add column if not exists client_action_ms integer,
+  add column if not exists client_seen_ms integer;
+
+-- o navegador informa os dois tempos que só ele enxerga (só para o próprio envio)
+create or replace function public.report_private_send_timing(p_outgoing_id uuid, p_action_ms integer, p_seen_ms integer)
+returns void
+language sql security definer set search_path = public
+as $$
+  update public.private_outgoing
+     set client_action_ms = least(greatest(p_action_ms, 0), 600000),
+         client_seen_ms = least(greatest(p_seen_ms, 0), 600000)
+   where id = p_outgoing_id and created_by = auth.uid() and company_id = public.current_company_id();
+$$;
+revoke all on function public.report_private_send_timing(uuid, integer, integer) from public, anon;
+grant execute on function public.report_private_send_timing(uuid, integer, integer) to authenticated;
+
+-- resumo por etapa nas últimas p_hours horas (só administradores)
+create or replace function public.private_send_timing_stats(p_hours integer default 24)
+returns table (stage text, n integer, avg_ms integer, p50_ms integer, p95_ms integer, max_ms integer)
+language plpgsql stable security definer set search_path = public
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Só administradores veem a medição.' using errcode = '42501';
+  end if;
+  return query
+  with o as (
+    select client_action_ms::numeric as servidor,
+           extract(epoch from (picked_at - created_at)) * 1000 as fila,
+           extract(epoch from (sent_at - picked_at)) * 1000 as whatsapp,
+           client_seen_ms::numeric as total
+      from public.private_outgoing
+     where company_id = public.current_company_id()
+       and created_at >= now() - make_interval(hours => greatest(p_hours, 1))
+       and coalesce(message_type, 'text') = 'text'
+  ), s as (
+    select 'servidor'::text as st, servidor as v from o where servidor is not null
+    union all select 'fila', fila from o where fila is not null and fila >= 0
+    union all select 'whatsapp', whatsapp from o where whatsapp is not null and whatsapp >= 0
+    union all select 'total', total from o where total is not null
+  )
+  select s.st, count(*)::integer,
+         round(avg(s.v))::integer,
+         round(percentile_cont(0.5) within group (order by s.v))::integer,
+         round(percentile_cont(0.95) within group (order by s.v))::integer,
+         round(max(s.v))::integer
+    from s group by s.st
+   order by array_position(array['servidor', 'fila', 'whatsapp', 'total'], s.st);
+end;
+$$;
+revoke all on function public.private_send_timing_stats(integer) from public, anon;
+grant execute on function public.private_send_timing_stats(integer) to authenticated;
+$mig0203$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -10976,6 +11041,7 @@ from (values
   (191, 'Reenviar mensagem privada sem tique (0200)', exists (select 1 from pg_proc where proname = 'resend_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%coalesce(wa_status, 0) < 2%')),
   (192, 'Reenvio com o nome do responsável (0201)', exists (select 1 from pg_proc where proname = 'resend_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%v_user%')),
   (193, 'Trava de mensagem privada repetida (0202)', exists (select 1 from pg_proc where proname = 'send_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%p_allow_duplicate%')),
-  (194, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (194, 'Medição do atraso no envio (0203)', to_regprocedure('public.private_send_timing_stats(integer)') is not null),
+  (195, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

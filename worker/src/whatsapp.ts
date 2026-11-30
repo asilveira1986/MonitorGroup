@@ -202,6 +202,8 @@ export class WhatsAppManager {
   private failureAlerted = new Set<string>();
   private senderNames = new Map<string, { name: string; at: number }>();
   /** endereço certo de cada número brasileiro (com ou sem o 9), achado no WhatsApp: ver jid-resolve.ts */
+  /** a coluna picked_at (0203) existe? Vira false na primeira vez que o banco disser que não. */
+  private pickedAtColumn = true;
   private jidCache = new JidCache();
   /** último resumo do reenvio por número, para o log não repetir a mesma linha a cada ciclo */
   private redeliverSummary = new Map<string, string>();
@@ -2872,13 +2874,21 @@ export class WhatsAppManager {
       .limit(10);
     if (error) return; // sem o script 0069
     for (const { id } of (data ?? []) as { id: string }[]) {
-      const { data: row } = await db
-        .from('private_outgoing')
-        .update({ status: 'sending' })
-        .eq('id', id)
-        .eq('status', 'pending')
-        .select('*, private_chats!inner(id, jid, last_message_at)')
-        .maybeSingle();
+      // picked_at (0203) mede quanto a mensagem esperou na fila; sem o script a coluna não existe e o envio segue sem ela
+      const claim = (withPicked: boolean) =>
+        db
+          .from('private_outgoing')
+          .update(withPicked ? { status: 'sending', picked_at: new Date().toISOString() } : { status: 'sending' })
+          .eq('id', id)
+          .eq('status', 'pending')
+          .select('*, private_chats!inner(id, jid, last_message_at)')
+          .maybeSingle();
+      let claimed = await claim(this.pickedAtColumn);
+      if (claimed.error && this.pickedAtColumn && /picked_at/.test(claimed.error.message)) {
+        this.pickedAtColumn = false;
+        claimed = await claim(false);
+      }
+      const row = claimed.data;
       if (!row) continue;
       const chat = (row as unknown as { private_chats: { id: string; jid: string; last_message_at: string | null } }).private_chats;
       const waId = generateMessageIDV2(me);
