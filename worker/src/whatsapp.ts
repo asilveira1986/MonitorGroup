@@ -2741,7 +2741,8 @@ export class WhatsAppManager {
   /**
    * Reenvia, uma vez, as mensagens privadas do painel que foram para o endereço errado (número brasileiro com o 9 a mais ou a
    * menos, antes da correção em jid-resolve.ts) e o WhatsApp nunca confirmou: com o MESMO id da mensagem (a conversa não ganha
-   * mensagem duplicada, o tique aparece quando chegar) e para o endereço que o WhatsApp conhece. Só os últimos dias, poucas por vez
+   * mensagem duplicada, o tique aparece quando chegar) e para o endereço que o WhatsApp conhece. Só a ÚLTIMA mensagem da conversa (se veio
+   * qualquer mensagem depois, a conversa seguiu e a antiga fica sem reenvio), só os últimos dias, poucas por vez
    * e com intervalo. A marca fica no próprio envio (`private_outgoing.error`), então não reenvia de novo.
    */
   private async redeliverMisaddressed() {
@@ -2766,12 +2767,30 @@ export class WhatsAppManager {
         .in('wa_message_id', rows.map((r) => r.wa_message_id));
       const byWaId = new Map(((msgs ?? []) as { wa_message_id: string; wa_status: number | null; deleted_at: string | null; hidden_at: string | null }[]).map((m) => [m.wa_message_id, m]));
       let sentNow = 0;
+      const lastByChat = new Map<string, string | null>();
       for (const row of rows) {
         if (sentNow >= 20) break;
         const m = byWaId.get(row.wa_message_id);
         if (!m) continue;
-        const candidate = { marked: false, chatJid: row.private_chats.jid, sentAt: row.sent_at, status: m.wa_status, gone: Boolean(m.deleted_at || m.hidden_at) };
-        if (!needsRedelivery(candidate, Date.now())) continue;
+        const base = { marked: false, chatJid: row.private_chats.jid, sentAt: row.sent_at, status: m.wa_status, gone: Boolean(m.deleted_at || m.hidden_at) };
+        // só a última mensagem da conversa: se veio qualquer mensagem depois (do cliente ou da equipe), a conversa seguiu
+        if (!needsRedelivery({ ...base, isLast: true }, Date.now())) continue;
+        let lastWaId = lastByChat.get(row.private_chats.id);
+        if (lastWaId === undefined) {
+          const { data: last } = await db
+            .from('private_messages')
+            .select('wa_message_id')
+            .eq('chat_id', row.private_chats.id)
+            .is('deleted_at', null)
+            .is('hidden_at', null)
+            .order('sent_at', { ascending: false })
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          lastWaId = (last?.wa_message_id as string | undefined) ?? null;
+          lastByChat.set(row.private_chats.id, lastWaId);
+        }
+        if (!needsRedelivery({ ...base, isLast: lastWaId === row.wa_message_id }, Date.now())) continue;
         try {
           const to = await resolveDestination({ jid: row.private_chats.jid, strict: false, cache: this.jidCache, lookup: (phone) => session.sock.onWhatsApp(phone) });
           if (to === row.private_chats.jid) continue; // foi para o endereço certo: só espera o cliente

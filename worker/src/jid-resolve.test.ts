@@ -89,7 +89,7 @@ test('fora do caso: histórico + número estrangeiro ou @lid não consulta nada'
 
 test('quais mensagens valem ser reenviadas ao endereço certo', () => {
   const now = Date.parse('2026-11-30T15:00:00Z');
-  const base = { marked: false, chatJid: WITH_9, sentAt: '2026-11-30T11:29:00Z', status: null, gone: false };
+  const base = { marked: false, chatJid: WITH_9, sentAt: '2026-11-30T11:29:00Z', status: null, gone: false, isLast: true };
   assert.equal(needsRedelivery(base, now), true);
   assert.equal(needsRedelivery({ ...base, status: 1 }, now), true, 'sem confirmação de entrega');
   // não: já entregue/lida, apagada, já reenviada, estrangeira/@lid, antiga demais, sem data
@@ -101,5 +101,7 @@ test('quais mensagens valem ser reenviadas ao endereço certo', () => {
   assert.equal(needsRedelivery({ ...base, chatJid: '123456789012@lid' }, now), false);
   assert.equal(needsRedelivery({ ...base, sentAt: '2026-11-20T11:29:00Z' }, now), false);
   assert.equal(needsRedelivery({ ...base, sentAt: null }, now), false);
+  // veio mensagem depois (do cliente ou da equipe): a conversa seguiu, não reenvia a antiga
+  assert.equal(needsRedelivery({ ...base, isLast: false }, now), false);
   assert.equal(needsRedelivery({ ...base, sentAt: '2026-11-23T15:00:01Z' }, now), true, 'dentro dos 7 dias');
 });
