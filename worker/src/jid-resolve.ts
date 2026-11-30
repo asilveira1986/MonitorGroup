@@ -76,3 +76,30 @@ export async function resolveDestination(opts: {
   if (strict) throw new Error('Este número não tem WhatsApp.');
   return jid;
 }
+
+/** Até quantos dias atrás o worker reenvia mensagens que foram para o endereço errado (mais velhas já não fazem sentido para o cliente). */
+export const REDELIVER_DAYS = 7;
+
+/** Uma mensagem privada enviada pelo painel, para decidir se precisa ser reenviada ao endereço certo. */
+export type RedeliveryCandidate = {
+  /** o envio já foi reenviado antes (marca guardada no próprio envio) */
+  marked: boolean;
+  chatJid: string;
+  sentAt: string | null;
+  /** tique da mensagem (null = nenhum aviso do WhatsApp; 3 = entregue, 4 = lida) */
+  status: number | null;
+  /** apagada ou oculta na conversa */
+  gone: boolean;
+};
+
+/**
+ * Vale reenviar? Só mensagem de conversa com número brasileiro (onde o endereço pode estar com o 9 errado), que o WhatsApp nunca
+ * confirmou como entregue ou lida, não apagada, ainda não reenviada e dos últimos dias. Quem chama ainda confere se o endereço
+ * certo difere do guardado: se for o mesmo, a mensagem foi para o lugar certo e só está esperando o cliente.
+ */
+export function needsRedelivery(c: RedeliveryCandidate, now: number, days = REDELIVER_DAYS): boolean {
+  if (c.marked || c.gone || !c.sentAt) return false;
+  if (!isBrazilianPhoneJid(c.chatJid)) return false;
+  if (c.status !== null && c.status >= 3) return false;
+  return now - new Date(c.sentAt).getTime() <= days * 86_400_000;
+}

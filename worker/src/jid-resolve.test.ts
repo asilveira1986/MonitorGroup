@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isBrazilianPhoneJid, JidCache, resolveDestination } from './jid-resolve.ts';
+import { isBrazilianPhoneJid, JidCache, needsRedelivery, resolveDestination } from './jid-resolve.ts';
 
 const WITH_9 = '5551996250257@s.whatsapp.net'; // como a conversa guardou
 const REAL = '555196250257@s.whatsapp.net'; // como o WhatsApp conhece (conta antiga, sem o 9)
@@ -85,4 +85,21 @@ test('fora do caso: histórico + número estrangeiro ou @lid não consulta nada'
   assert.equal(await resolveDestination({ jid: '123456789012@lid', strict: false, cache, lookup }), '123456789012@lid');
   assert.equal(await resolveDestination({ jid: '123456789012@lid', strict: true, cache, lookup }), '123456789012@lid');
   assert.equal(calls.length, 0);
+});
+
+test('quais mensagens valem ser reenviadas ao endereço certo', () => {
+  const now = Date.parse('2026-11-30T15:00:00Z');
+  const base = { marked: false, chatJid: WITH_9, sentAt: '2026-11-30T11:29:00Z', status: null, gone: false };
+  assert.equal(needsRedelivery(base, now), true);
+  assert.equal(needsRedelivery({ ...base, status: 1 }, now), true, 'sem confirmação de entrega');
+  // não: já entregue/lida, apagada, já reenviada, estrangeira/@lid, antiga demais, sem data
+  assert.equal(needsRedelivery({ ...base, status: 3 }, now), false);
+  assert.equal(needsRedelivery({ ...base, status: 4 }, now), false);
+  assert.equal(needsRedelivery({ ...base, gone: true }, now), false);
+  assert.equal(needsRedelivery({ ...base, marked: true }, now), false);
+  assert.equal(needsRedelivery({ ...base, chatJid: '14155550123@s.whatsapp.net' }, now), false);
+  assert.equal(needsRedelivery({ ...base, chatJid: '123456789012@lid' }, now), false);
+  assert.equal(needsRedelivery({ ...base, sentAt: '2026-11-20T11:29:00Z' }, now), false);
+  assert.equal(needsRedelivery({ ...base, sentAt: null }, now), false);
+  assert.equal(needsRedelivery({ ...base, sentAt: '2026-11-23T15:00:01Z' }, now), true, 'dentro dos 7 dias');
 });

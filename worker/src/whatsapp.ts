@@ -35,7 +35,7 @@ import { processDemandSignals } from './demands.js';
 import { contactName, isPrivateJid, privateEnabled, saveContacts } from './private.js';
 import { selfReadIds } from './receipts.js';
 import { ackErrorCode, ERROR_STATUS, privateFailureAlert, retryDelayMs, shouldRetrySend } from './delivery.js';
-import { JidCache, resolveDestination } from './jid-resolve.js';
+import { JidCache, needsRedelivery, REDELIVER_DAYS, resolveDestination } from './jid-resolve.js';
 import { ALL_STAGES, DelayStats, realtimeRetryMs, SerialRunner, STAGE_OF_TABLE, STALE_PENDING_MS, WantedStages, type OutboxStage } from './outbox-fast.js';
 import { audioContent } from './audio.js';
 import { chooseProfile, isPaired, type MonitorCreds } from './connection-profile.js';
@@ -286,6 +286,9 @@ export class WhatsAppManager {
     // envio sem espera: o banco avisa na hora em que uma mensagem entra na fila do painel; o ciclo acima fica como rede de segurança
     this.startOutboxRealtime();
     setInterval(() => void this.outboxWatchdog(), 10_000);
+    // mensagens que foram para o endereço errado (número brasileiro com ou sem o 9): reenvia ao endereço certo, uma vez cada
+    setTimeout(() => void this.redeliverMisaddressed().catch((err) => logger.warn({ err }, 'falha ao reenviar as mensagens do endereço errado')), 90_000);
+    setInterval(() => void this.redeliverMisaddressed().catch((err) => logger.warn({ err }, 'falha ao reenviar as mensagens do endereço errado')), 10 * 60_000);
     setInterval(() => this.logDelayStats(), 5 * 60_000);
     setInterval(() => void this.heartbeat(), HEARTBEAT_MS);
     setInterval(() => {
@@ -2733,6 +2736,87 @@ export class WhatsAppManager {
     });
     if (error) throw new Error(error.message);
     logger.info({ waId, destinatarios: alert.userIds.length }, 'alerta de mensagem privada não entregue criado');
+  }
+
+  /**
+   * Reenvia, uma vez, as mensagens privadas do painel que foram para o endereço errado (número brasileiro com o 9 a mais ou a
+   * menos, antes da correção em jid-resolve.ts) e o WhatsApp nunca confirmou: com o MESMO id da mensagem (a conversa não ganha
+   * mensagem duplicada, o tique aparece quando chegar) e para o endereço que o WhatsApp conhece. Só os últimos dias, poucas por vez
+   * e com intervalo. A marca fica no próprio envio (`private_outgoing.error`), então não reenvia de novo.
+   */
+  private async redeliverMisaddressed() {
+    const since = new Date(Date.now() - REDELIVER_DAYS * 86_400_000).toISOString();
+    for (const session of this.sessions.values()) {
+      if (!session.sock.user?.id || session.stopped) continue;
+      const { data, error } = await db
+        .from('private_outgoing')
+        .select('*, private_chats!inner(id, jid)')
+        .eq('instance_id', session.instanceId)
+        .eq('status', 'sent')
+        .is('error', null)
+        .not('wa_message_id', 'is', null)
+        .gte('sent_at', since)
+        .order('sent_at')
+        .limit(300);
+      if (error || !data?.length) continue; // sem o script 0069
+      const rows = data as unknown as (Record<string, unknown> & { id: string; wa_message_id: string; sent_at: string; created_by: string | null; private_chats: { id: string; jid: string } })[];
+      const { data: msgs } = await db
+        .from('private_messages')
+        .select('wa_message_id, wa_status, deleted_at, hidden_at')
+        .in('wa_message_id', rows.map((r) => r.wa_message_id));
+      const byWaId = new Map(((msgs ?? []) as { wa_message_id: string; wa_status: number | null; deleted_at: string | null; hidden_at: string | null }[]).map((m) => [m.wa_message_id, m]));
+      let sentNow = 0;
+      for (const row of rows) {
+        if (sentNow >= 20) break;
+        const m = byWaId.get(row.wa_message_id);
+        if (!m) continue;
+        const candidate = { marked: false, chatJid: row.private_chats.jid, sentAt: row.sent_at, status: m.wa_status, gone: Boolean(m.deleted_at || m.hidden_at) };
+        if (!needsRedelivery(candidate, Date.now())) continue;
+        try {
+          const to = await resolveDestination({ jid: row.private_chats.jid, strict: false, cache: this.jidCache, lookup: (phone) => session.sock.onWhatsApp(phone) });
+          if (to === row.private_chats.jid) continue; // foi para o endereço certo: só espera o cliente
+          await this.redeliverRow(session, row, to);
+          await db.from('private_outgoing').update({ error: `Reenviada ao endereço certo do WhatsApp em ${new Date().toISOString()}` }).eq('id', row.id);
+          logger.info({ id: row.id, waId: row.wa_message_id, de: row.private_chats.jid, para: to }, 'mensagem privada reenviada ao endereço certo');
+          sentNow += 1;
+          await new Promise((r) => setTimeout(r, 1500));
+        } catch (err) {
+          logger.warn({ err, id: row.id }, 'falha ao reenviar a mensagem privada ao endereço certo; tenta de novo no próximo ciclo');
+        }
+      }
+    }
+  }
+
+  /** Envia de novo uma mensagem privada do painel, com o id original, para `to` (texto, contato ou arquivo, citando ou não). */
+  private async redeliverRow(session: Session, row: Record<string, unknown> & { wa_message_id: string; created_by: string | null }, to: string) {
+    const waId = row.wa_message_id;
+    session.outbox.set(waId, await this.senderLabel(row.created_by));
+    let quoted: WAMessage | undefined;
+    if (row.quoted_message_id) {
+      const { data: q } = await db.from('private_messages').select('wa_message_id, from_me, body').eq('id', row.quoted_message_id as string).maybeSingle();
+      if (q) quoted = { key: { remoteJid: to, id: q.wa_message_id as string, fromMe: Boolean(q.from_me) }, message: { conversation: (q.body as string) ?? '' } };
+    }
+    const contextInfo = row.forwarded ? FORWARDED : undefined;
+    const type = (row.message_type as string) || 'text';
+    const outText = (row.text_to_send as string | null) ?? (row.body as string | null);
+    const sock = this.sessions.get(session.instanceId)?.sock ?? session.sock;
+    if (type === 'contact') {
+      const vcard = (row.text_to_send as string | null) ?? '';
+      const name = ((row.media_name as string | null) || vcard.match(/^FN:(.*)$/m)?.[1] || 'Contato').trim();
+      await sock.sendMessage(to, { contacts: { displayName: name, contacts: [{ displayName: name, vcard }] } } as AnyMessageContent, { messageId: waId, quoted });
+    } else if (row.media_path) {
+      const file = await db.storage.from('media').download(row.media_path as string);
+      if (file.error || !file.data) throw new Error('Arquivo não encontrado no Storage.');
+      const content = await mediaContent(type, Buffer.from(await file.data.arrayBuffer()), (row.media_mime as string | null) ?? 'application/octet-stream', {
+        caption: outText ?? undefined,
+        fileName: row.media_name as string | null,
+        voice: Boolean(row.voice) || forwardedAsVoice(Boolean(row.forwarded), row.media_mime as string | null),
+      });
+      await sock.sendMessage(to, { ...content, ...(contextInfo ? { contextInfo } : {}) } as AnyMessageContent, { messageId: waId, quoted });
+    } else {
+      await sock.sendMessage(to, { text: outText as string, ...(contextInfo ? { contextInfo } : {}) }, { messageId: waId, quoted });
+    }
+    setTimeout(() => session.outbox.delete(waId), 10 * 60_000);
   }
 
   /** Nome de quem escreveu a mensagem (guardado por 10 minutos: uma consulta a menos no caminho de cada envio). */
