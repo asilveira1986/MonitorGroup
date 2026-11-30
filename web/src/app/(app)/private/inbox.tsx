@@ -248,6 +248,9 @@ function Quoted({ target }: { target: PrivateMessage | undefined }) {
   );
 }
 
+/** Janela em que a mesma mensagem de texto pede confirmação antes de ser enviada de novo (a trava do banco usa 8 s). */
+const DUPLICATE_WINDOW_MS = 8_000;
+
 /** Minutos sem nenhum tique para oferecer o reenvio manual. */
 const UNCONFIRMED_MINUTES = 5;
 
@@ -324,6 +327,7 @@ function ChatView({
   const [text, setText] = useState('');
   const [pending, start] = useTransition();
   const loadedFor = useRef<string | null>(null);
+  const lastSent = useRef<{ chatId: string; body: string; at: number } | null>(null);
   // relógio da tela (a cada minuto) para saber há quanto tempo a mensagem está sem tique
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -449,15 +453,39 @@ function ChatView({
     if (!body && !files.length) return;
     const queue = [...files];
     const quotedId = replyTo?.id ?? null;
+    // a mesma mensagem de texto de novo em poucos segundos: costuma ser clique duplo ou "não vi que foi"
+    let allowDuplicate = false;
+    if (!queue.length) {
+      const last = lastSent.current;
+      if (last && last.chatId === chat.id && last.body === body && Date.now() - last.at < DUPLICATE_WINDOW_MS) {
+        if (!window.confirm('Você acabou de enviar esta mesma mensagem. Enviar de novo?')) return;
+        allowDuplicate = true;
+      }
+      lastSent.current = { chatId: chat.id, body, at: Date.now() };
+    }
     setText('');
     setFiles([]);
     setReplyTo(null);
     start(async () => {
       if (!queue.length) {
-        const res = await sendPrivateMessage(chat.id, body, { quotedId, media: null });
+        // a mensagem entra na conversa na hora (relógio "enviando…"), sem esperar o servidor
+        const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const local: Outgoing = { id: localId, chat_id: chat.id, body, message_type: 'text', status: 'pending', error: null, created_at: new Date().toISOString(), wa_message_id: null };
+        setOutgoing((prev) => [...prev, local]);
+        let res = await sendPrivateMessage(chat.id, body, { quotedId, media: null, allowDuplicate });
+        // outra aba ou outra pessoa acabou de mandar o mesmo texto (a trava do banco avisou): pergunta antes de repetir
+        if (!res.ok && res.duplicate && window.confirm('Esta mesma mensagem acabou de ser enviada. Enviar de novo?')) {
+          res = await sendPrivateMessage(chat.id, body, { quotedId, media: null, allowDuplicate: true });
+        }
+        setOutgoing((prev) => {
+          const rest = prev.filter((x) => x.id !== localId);
+          const row = res.ok ? res.data : null;
+          // o aviso em tempo real pode ter chegado antes: sem repetir
+          return row && row.status !== 'sent' && !rest.some((x) => x.id === row.id) ? [...rest, row as Outgoing] : rest;
+        });
         if (!res.ok) {
           setText(body);
-          toast.error(res.error);
+          if (!res.duplicate) toast.error(res.error);
         }
         return;
       }

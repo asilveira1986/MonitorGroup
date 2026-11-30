@@ -51,21 +51,26 @@ export type PrivateMedia = {
   voice?: boolean;
 };
 
+export type SentPrivate = { id: string; chat_id: string; body: string | null; message_type: string; status: string; error: string | null; created_at: string; wa_message_id: string | null };
+
 /** Envia pelo número conectado (o worker confere se o número tem WhatsApp): texto ou arquivo com legenda, citando ou não. */
 export async function sendPrivateMessage(
   chatId: string,
   body: string,
-  opts: { quotedId?: string | null; media?: PrivateMedia | null } = {},
-): Promise<Result> {
+  opts: { quotedId?: string | null; media?: PrivateMedia | null; allowDuplicate?: boolean } = {},
+): Promise<Result<SentPrivate> & { duplicate?: boolean }> {
   await requireProfile();
   const supabase = await createClient();
-  const { error } = await supabase.rpc('send_private_message', {
+  const { data, error } = await supabase.rpc('send_private_message', {
     p_chat_id: chatId,
     p_body: body,
     p_quoted_message_id: opts.quotedId ?? null,
     p_media: opts.media ?? null,
+    // só vai quando é preciso: antes do script 0202 a função não conhece este parâmetro
+    ...(opts.allowDuplicate ? { p_allow_duplicate: true } : {}),
   });
-  return error ? fail(error) : { ok: true };
+  if (error) return { ...fail(error), duplicate: /acabou de enviar esta mesma mensagem/.test(error.message) };
+  return { ok: true, data: data as SentPrivate };
 }
 
 /** Reenvia uma mensagem que não foi entregue: da fila que falhou (outgoingId) ou a recusada pelo WhatsApp (messageId). */
