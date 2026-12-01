@@ -62,14 +62,7 @@ export function FollowupBar({
         <ListTodo className="h-3 w-3" aria-hidden /> {b.label}
       </span>
       <span className="min-w-0 flex-1 text-ink-2">
-        <span className="font-medium text-ink" title={info.followup_why ?? undefined}>
-          {info.followup_reason}
-        </span>
-        {info.followup_why && b.side === 'company' && (
-          <span className="ml-1 text-muted" title="Qual regra decidiu. Se estiver errada, use Não está pendente: o sistema aprende com isso.">
-            · por quê: {info.followup_why}
-          </span>
-        )}
+        <span className="font-medium text-ink">{info.followup_reason}</span>
         {info.followup_excerpt && (
           <>
             {' · '}
