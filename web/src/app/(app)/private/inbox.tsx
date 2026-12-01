@@ -16,6 +16,7 @@ import { VoiceRecorder, type VoiceClip } from '@/components/voice-recorder';
 import { Avatar } from '@/components/avatar';
 import { useRegisterGallery } from '@/lib/image-gallery';
 import { PrivateFiles } from './private-files';
+import { keepNewerMessage as keepNewer } from '@/lib/keep-newer-message';
 import { waFormat } from '@/components/wa-text';
 import { ContactCards } from '@/components/contact-cards';
 import { assignPrivateChat, deletePrivateChat, markPrivateChatRead, markPrivateChatUnread, preparePrivateUpload, resendPrivateMessage, sendPrivateContact, sendPrivateMessage, startPrivateChat, type PrivateMedia as PrivateMediaInput } from './actions';
@@ -254,23 +255,6 @@ function Quoted({ target }: { target: PrivateMessage | undefined }) {
 /** Esperas (ms) entre as consultas que confirmam o envio: rápidas no começo, mais espaçadas depois (cerca de 40 s no total). */
 const CONFIRM_WAITS_MS = [350, 350, 450, 450, 600, 600, 800, 800, 1000, 1000, 1500, 1500, 2000, 2000, 3000, 3000, 4000, 4000, 4000, 4000];
 
-/**
- * Dois avisos da mesma mensagem podem chegar fora de ordem (o rápido e o lento): o mais velho não desfaz o que já se sabe.
- * Mantém o tique mais avançado, o que já foi apagado ou escondido e o texto já editado.
- */
-function keepNewer(old: PrivateMessage | undefined, incoming: PrivateMessage): PrivateMessage {
-  if (!old) return incoming;
-  const base = old.edited_at && !incoming.edited_at ? old : incoming;
-  const a = old.wa_status ?? null;
-  const b = incoming.wa_status ?? null;
-  return {
-    ...base,
-    wa_status: a === null ? b : b === null ? a : Math.max(a, b),
-    deleted_at: incoming.deleted_at ?? old.deleted_at,
-    hidden_at: incoming.hidden_at ?? old.hidden_at,
-  };
-}
-
 /** Janela em que a mesma mensagem de texto pede confirmação antes de ser enviada de novo (a trava do banco usa 8 s). */
 const DUPLICATE_WINDOW_MS = 8_000;
 
@@ -449,9 +433,16 @@ function ChatView({
       setOutgoing((prev) => [...prev.filter((x) => x.id.startsWith('local-')), ...((o.data ?? []) as Outgoing[])]);
     });
   };
+  // arquivo ou áudio enviado: entra na fila da tela na hora e a confirmação segue como a do texto
+  const trackSent = (row: Outgoing | undefined) => {
+    if (!row?.id) return;
+    setOutgoing((prev) => (row.status === 'sent' || prev.some((x) => x.id === row.id) ? prev : [...prev, row]));
+    void confirmSend(row.id);
+  };
   const confirmSend = async (outId: string) => {
     const supabase = createClient();
     const chatId = chat.id;
+    let mediaWaits = 0;
     for (const wait of CONFIRM_WAITS_MS) {
       await new Promise((r) => setTimeout(r, wait));
       if (loadedFor.current !== chatId) return; // abriu outra conversa
@@ -468,6 +459,8 @@ function ChatView({
       if (o.status !== 'sent' || !o.wa_message_id) continue;
       const { data: m } = await supabase.from('private_messages').select('*').eq('chat_id', chatId).eq('wa_message_id', o.wa_message_id).maybeSingle();
       if (!m) continue; // ainda gravando a mensagem
+      // arquivo enviado: o worker guarda o arquivo logo depois de gravar a mensagem; espera um pouco para ela já aparecer com a imagem
+      if (o.message_type && o.message_type !== 'text' && !m.media_path && (mediaWaits += 1) <= 6) continue;
       if (!seenAt.current.has(o.wa_message_id)) seenAt.current.set(o.wa_message_id, performance.now());
       const t = timings.current.get(outId);
       if (t) {
@@ -652,6 +645,7 @@ function ChatView({
         const media: PrivateMediaInput = { path: prep.data!.path, type, mime, name: sending.name, size: sending.size };
         const res = await sendPrivateMessage(chat.id, i === 0 ? body : '', { quotedId: i === 0 ? quotedId : null, media });
         if (!res.ok) return void fail(res.error);
+        trackSent(res.data);
       }
     });
   };
@@ -677,6 +671,7 @@ function ChatView({
       toast.error(res.error);
       return false;
     }
+    trackSent(res.data);
     setReplyTo(null);
     return true;
   };
