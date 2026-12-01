@@ -63,8 +63,8 @@ export function RealtimeLog({ rows }: { rows: RealtimeLogRow[] }) {
         )}
         {returns && (
           <p className="rounded-lg bg-surface-2/60 px-3 py-2 text-xs text-ink-2">
-            <span className="font-medium text-ink">Voltas à aba (não são quedas):</span> {returns.people} pessoa{returns.people === 1 ? '' : 's'} voltaram à aba do sistema cerca de{' '}
-            {returns.returns} vezes; ficaram fora da aba em média {secs(returns.avgAwayMs)} (máximo {secs(returns.maxAwayMs)}). Ao voltar, a tela busca o que perdeu.
+            <span className="font-medium text-ink">Voltas à aba (não são quedas):</span> {returns.people} {returns.people === 1 ? 'pessoa voltou' : 'pessoas voltaram'} à aba do sistema cerca de{' '}
+            {returns.returns} {returns.returns === 1 ? 'vez' : 'vezes'}; ficaram fora da aba em média {secs(returns.avgAwayMs)} (máximo {secs(returns.maxAwayMs)}). Ao voltar, a tela busca o que perdeu.
           </p>
         )}
       </div>
