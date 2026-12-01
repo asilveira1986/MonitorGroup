@@ -61,7 +61,10 @@ const activityOf = (c: Pick<PrivateChat, 'last_message_at' | 'assigned_at' | 'as
   c.assigned_to && c.assigned_at && c.assigned_at > (c.last_message_at ?? '') ? c.assigned_at : (c.last_message_at ?? '');
 /** quem usa a tela: para as abas e o responsável (0114) */
 /** seesAll: muda o responsável de qualquer conversa (administradores); seesTeam: vê as de todos (0129). */
-type Viewer = { me: string; seesAll: boolean; seesTeam: boolean; agents: ChatAgent[]; /** administrador geral da plataforma (0178): recuperar mensagens antigas */ platformAdmin?: boolean };
+type Viewer = { me: string; /** empresa do usuário: o canal de aviso rápido (0205) */ companyId?: string | null; seesAll: boolean; seesTeam: boolean; agents: ChatAgent[]; /** administrador geral da plataforma (0178): recuperar mensagens antigas */ platformAdmin?: boolean };
+/** Aviso rápido do banco (0205): a linha alterada e o que aconteceu com ela. */
+type BroadcastPayload = { table?: string; op?: string; row?: Record<string, unknown> };
+type BroadcastBus = { current: Set<(p: BroadcastPayload | 'resync') => void> };
 type Tab = 'queue' | 'mine' | 'closed' | 'team';
 type PrivateMessage = PrivateMessageRow;
 type Outgoing = { id: string; chat_id: string; body: string | null; media_name?: string | null; message_type?: string; status: string; error: string | null; created_at: string; wa_message_id: string | null };
@@ -251,6 +254,23 @@ function Quoted({ target }: { target: PrivateMessage | undefined }) {
 /** Esperas (ms) entre as consultas que confirmam o envio: rápidas no começo, mais espaçadas depois (cerca de 40 s no total). */
 const CONFIRM_WAITS_MS = [350, 350, 450, 450, 600, 600, 800, 800, 1000, 1000, 1500, 1500, 2000, 2000, 3000, 3000, 4000, 4000, 4000, 4000];
 
+/**
+ * Dois avisos da mesma mensagem podem chegar fora de ordem (o rápido e o lento): o mais velho não desfaz o que já se sabe.
+ * Mantém o tique mais avançado, o que já foi apagado ou escondido e o texto já editado.
+ */
+function keepNewer(old: PrivateMessage | undefined, incoming: PrivateMessage): PrivateMessage {
+  if (!old) return incoming;
+  const base = old.edited_at && !incoming.edited_at ? old : incoming;
+  const a = old.wa_status ?? null;
+  const b = incoming.wa_status ?? null;
+  return {
+    ...base,
+    wa_status: a === null ? b : b === null ? a : Math.max(a, b),
+    deleted_at: incoming.deleted_at ?? old.deleted_at,
+    hidden_at: incoming.hidden_at ?? old.hidden_at,
+  };
+}
+
 /** Janela em que a mesma mensagem de texto pede confirmação antes de ser enviada de novo (a trava do banco usa 8 s). */
 const DUPLICATE_WINDOW_MS = 8_000;
 
@@ -302,8 +322,11 @@ function ChatView({
   photo,
   seed,
   onDeleted,
+  bus,
 }: {
   chat: PrivateChat;
+  /** avisos rápidos repassados pela lista (0205) */
+  bus: BroadcastBus;
   /** a conversa foi excluída (administrador geral): sai da lista */
   onDeleted: () => void;
   /** vindo da pesquisa geral: abre a pesquisa da conversa já nesse texto e mensagem */
@@ -393,7 +416,7 @@ function ChatView({
   const mergeMessages = (rows: PrivateMessage[]) =>
     setMessages((prev) => {
       const byId = new Map((prev ?? []).map((x) => [x.id, x]));
-      for (const m of rows) byId.set(m.id, m);
+      for (const m of rows) byId.set(m.id, keepNewer(byId.get(m.id), m));
       return [...byId.values()].sort((a, b) => (a.sent_at < b.sent_at ? -1 : 1));
     });
   const mergeMessage = (m: PrivateMessage) => mergeMessages([m]);
@@ -457,45 +480,54 @@ function ChatView({
     }
   };
 
+  // os mesmos tratamentos servem para o aviso por postgres_changes (lento com muita gente) e para o Broadcast (0205, rápido)
+  const sentOut = useRef(new Set<string>());
+  const applyMessage = (m: PrivateMessage | undefined) => {
+    if (!m?.id) return;
+    if (m.from_me && m.wa_message_id && !seenAt.current.has(m.wa_message_id)) {
+      seenAt.current.set(m.wa_message_id, performance.now());
+      if (seenAt.current.size > 50) seenAt.current.delete(seenAt.current.keys().next().value as string);
+      for (const [outId, t] of timings.current) if (t.waId === m.wa_message_id) reportTiming(outId, m.wa_message_id);
+    }
+    const known = messagesRef.current?.some((x) => x.id === m.id);
+    mergeMessage(m);
+    if (!m.from_me && !silent && !known) void markPrivateChatRead(chat.id);
+  };
+  const applyOutgoing = (o: Outgoing | undefined) => {
+    if (!o?.id) return;
+    // uma mensagem que já saiu não volta para a fila por causa de um aviso atrasado
+    if (o.status === 'sent') sentOut.current.add(o.id);
+    else if (sentOut.current.has(o.id)) return;
+    const timing = timings.current.get(o.id);
+    if (timing && o.wa_message_id) {
+      timing.waId = o.wa_message_id;
+      reportTiming(o.id, o.wa_message_id);
+    }
+    setOutgoing((prev) => {
+      const rest = prev.filter((x) => x.id !== o.id);
+      return o.status === 'sent' ? rest : [...rest, o];
+    });
+    if (o.status === 'failed') toast.error('Mensagem não enviada', { description: o.error ?? undefined });
+  };
+  const applyReaction = (op: string, r: PrivateReaction | undefined) => {
+    if (!r?.id) return;
+    setReactions((prev) => {
+      const next = new Map(prev);
+      if (op === 'DELETE') next.delete(r.id);
+      else {
+        for (const [id, x] of next) if (x.message_id === r.message_id && x.reactor_jid === r.reactor_jid && id !== r.id) next.delete(id);
+        next.set(r.id, r);
+      }
+      return next;
+    });
+  };
   useRealtime(`private-chat-${chat.id}`, (channel) =>
     channel
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'private_messages', filter: `chat_id=eq.${chat.id}` }, (payload) => {
-        const m = payload.new as PrivateMessage;
-        if (!m?.id) return;
-        if (m.from_me && m.wa_message_id && !seenAt.current.has(m.wa_message_id)) {
-          seenAt.current.set(m.wa_message_id, performance.now());
-          if (seenAt.current.size > 50) seenAt.current.delete(seenAt.current.keys().next().value as string);
-          for (const [outId, t] of timings.current) if (t.waId === m.wa_message_id) reportTiming(outId, m.wa_message_id);
-        }
-        mergeMessage(m);
-        if (!m.from_me && !silent) void markPrivateChatRead(chat.id);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'private_outgoing', filter: `chat_id=eq.${chat.id}` }, (payload) => {
-        const o = payload.new as Outgoing;
-        if (!o?.id) return;
-        const timing = timings.current.get(o.id);
-        if (timing && o.wa_message_id) {
-          timing.waId = o.wa_message_id;
-          reportTiming(o.id, o.wa_message_id);
-        }
-        setOutgoing((prev) => {
-          const rest = prev.filter((x) => x.id !== o.id);
-          return o.status === 'sent' ? rest : [...rest, o];
-        });
-        if (o.status === 'failed') toast.error('Mensagem não enviada', { description: o.error ?? undefined });
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'private_reactions', filter: `chat_id=eq.${chat.id}` }, (payload) => {
-        setReactions((prev) => {
-          const next = new Map(prev);
-          if (payload.eventType === 'DELETE') next.delete((payload.old as { id: string }).id);
-          else {
-            const r = payload.new as PrivateReaction;
-            for (const [id, x] of next) if (x.message_id === r.message_id && x.reactor_jid === r.reactor_jid && id !== r.id) next.delete(id);
-            next.set(r.id, r);
-          }
-          return next;
-        });
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'private_messages', filter: `chat_id=eq.${chat.id}` }, (payload) => applyMessage(payload.new as PrivateMessage))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'private_outgoing', filter: `chat_id=eq.${chat.id}` }, (payload) => applyOutgoing(payload.new as Outgoing))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'private_reactions', filter: `chat_id=eq.${chat.id}` }, (payload) =>
+        applyReaction(payload.eventType, (payload.eventType === 'DELETE' ? payload.old : payload.new) as PrivateReaction),
+      )
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'private_chat_events', filter: `chat_id=eq.${chat.id}` }, (payload) => {
         const e = payload.new as PrivateChatEvent;
         if (e?.id) setEvents((prev) => (prev.some((x) => x.id === e.id) ? prev : [...prev, e]));
@@ -506,6 +538,24 @@ function ChatView({
       }),
     { onResync: resyncChat, pollMs: 15_000 },
   );
+  // aviso rápido (0205): a lista (PrivateInbox) assina o canal uma vez e repassa; aqui vale só o que é desta conversa
+  const onBroadcast = (p: BroadcastPayload | 'resync') => {
+    if (p === 'resync') return resyncChat();
+    if (!p.row || p.row.chat_id !== chat.id) return;
+    if (p.table === 'private_messages' && p.op !== 'DELETE') applyMessage(p.row as unknown as PrivateMessage);
+    else if (p.table === 'private_outgoing' && p.op !== 'DELETE') applyOutgoing(p.row as unknown as Outgoing);
+    else if (p.table === 'private_reactions') applyReaction(p.op ?? '', p.row as unknown as PrivateReaction);
+  };
+  const onBroadcastRef = useRef(onBroadcast);
+  useEffect(() => {
+    onBroadcastRef.current = onBroadcast;
+  });
+  useEffect(() => {
+    const handlers = bus.current;
+    const handler = (p: BroadcastPayload | 'resync') => onBroadcastRef.current(p);
+    handlers.add(handler);
+    return () => void handlers.delete(handler);
+  }, [bus]);
   const reactionsOf = useMemo(() => {
     const map = new Map<string, PrivateReaction[]>();
     for (const r of reactions.values()) map.set(r.message_id, [...(map.get(r.message_id) ?? []), r]);
@@ -1171,23 +1221,32 @@ export function PrivateInbox({
   const chatsRef = useRef(chats);
   const selectedRef = useRef(selected);
   const chooseRef = useRef<(id: string | null) => void>(() => {});
+  // linha de conversa alterada ou apagada: vem do aviso em tempo real (lento) e do Broadcast (0205, rápido)
+  const applyChatChange = (op: string, c: PrivateChat | undefined) => {
+    // conversa apagada (ou unida a outra do mesmo contato, ao transferir para outro setor, 0186): sai da lista
+    if (op === 'DELETE') {
+      const gone = c?.id;
+      if (!gone) return;
+      setChats((prev) => prev.filter((x) => x.id !== gone));
+      setPinned((prev) => prev.filter((x) => x.id !== gone));
+      setOlder((prev) => prev.filter((x) => x.id !== gone));
+      if (selectedRef.current === gone) chooseRef.current(null);
+      return;
+    }
+    if (!c?.id) return;
+    // conversa que outro usuário assumiu: sai da lista de quem não vê todas
+    if (!viewer.seesTeam && c.assigned_to && c.assigned_to !== viewer.me) return setChats((prev) => prev.filter((x) => x.id !== c.id));
+    setChats((prev) => [c, ...prev.filter((x) => x.id !== c.id)]);
+  };
+  // o Broadcast chega antes do aviso lento: depois dele, o aviso lento da mesma conversa (mais velho) é ignorado por um tempo
+  const broadcastAt = useRef(new Map<string, number>());
+  const bus = useRef<BroadcastBus['current']>(new Set());
   useRealtime('private-chats', (channel) =>
     channel.on('postgres_changes', { event: '*', schema: 'public', table: 'private_chats' }, (payload) => {
-      // conversa apagada (ou unida a outra do mesmo contato, ao transferir para outro setor, 0186): sai da lista
-      if (payload.eventType === 'DELETE') {
-        const gone = (payload.old as { id?: string } | null)?.id;
-        if (!gone) return;
-        setChats((prev) => prev.filter((x) => x.id !== gone));
-        setPinned((prev) => prev.filter((x) => x.id !== gone));
-        setOlder((prev) => prev.filter((x) => x.id !== gone));
-        if (selectedRef.current === gone) chooseRef.current(null);
-        return;
-      }
-      const c = payload.new as PrivateChat;
-      if (!c?.id) return;
-      // conversa que outro usuário assumiu: sai da lista de quem não vê todas
-      if (!viewer.seesTeam && c.assigned_to && c.assigned_to !== viewer.me) return setChats((prev) => prev.filter((x) => x.id !== c.id));
-      setChats((prev) => [c, ...prev.filter((x) => x.id !== c.id)]);
+      const row = (payload.eventType === 'DELETE' ? payload.old : payload.new) as PrivateChat;
+      const fast = row?.id ? broadcastAt.current.get(row.id) : undefined;
+      if (payload.eventType !== 'DELETE' && fast !== undefined && Date.now() - fast < 20_000) return;
+      applyChatChange(payload.eventType, row);
     })
     // "Liberar" (0164): quem atendia é avisado na hora
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'private_chat_events', filter: 'type=eq.released' }, (payload) => {
@@ -1202,6 +1261,22 @@ export function PrivateInbox({
     // quem assumiu outra conversa nem sempre chega pelo tempo real: ao reconectar, ao ver a aba de novo e a cada minuto
     // (só com a aba visível) a lista é buscada de novo
     { onResync: () => router.refresh(), pollMs: 60_000 },
+  );
+  // aviso rápido (0205) das conversas: a mesma linha, sem esperar a checagem de permissão de cada usuário
+  useRealtime(
+    `private:${viewer.companyId ?? 'sem-empresa'}`,
+    (channel) =>
+      channel.on('broadcast', { event: 'chg' }, ({ payload }) => {
+        const p = payload as BroadcastPayload;
+        if (!p?.row) return;
+        for (const h of bus.current) h(p);
+        if (p.table !== 'private_chats') return;
+        const row = p.row as unknown as PrivateChat;
+        broadcastAt.current.set(row.id, Date.now());
+        applyChatChange(p.op ?? 'UPDATE', row);
+      }),
+    // voltou a conectar: a conversa aberta busca o que pode ter perdido
+    { private: true, optional: true, enabled: Boolean(viewer.companyId), onResync: () => bus.current.forEach((h) => h('resync')) },
   );
 
   const choose = useCallback(
@@ -1494,6 +1569,7 @@ export function PrivateInbox({
       <div className={cn('min-h-0', !current && 'hidden md:block')}>
         {current ? (
           <ChatView
+            bus={bus}
             key={seed && seed.chatId === current.id ? `${current.id}-${seed.n}` : current.id}
             seed={seed && seed.chatId === current.id ? seed : null}
             onDeleted={() => {

@@ -39,6 +39,15 @@ function logEvent(channel: string, event: string, detail?: string, downMs?: numb
 type Options = {
   /** Chamado quando o canal volta, a aba volta a ser vista ou a internet volta: busque de novo o que pode ter sido perdido. */
   onResync?: () => void;
+  /** false: não assina (ex.: ainda não se sabe a empresa). */
+  enabled?: boolean;
+  /**
+   * Canal que é só um acelerador (como o Broadcast): se não conectar (permissão, script do banco ainda não aplicado), não
+   * mostra o aviso "Reconectando…" e tenta bem mais devagar; a tela continua se recuperando pelos outros caminhos.
+   */
+  optional?: boolean;
+  /** Canal privado (Broadcast com permissão): o nome do canal é o tópico, como `private:<empresa>`. */
+  private?: boolean;
   /** Confere de tempos em tempos (só com a aba visível) chamando onResync: rede de segurança se um aviso se perder. */
   pollMs?: number;
 };
@@ -58,11 +67,15 @@ export function useRealtime(name: string, configure: (channel: RealtimeChannel) 
     optionsRef.current = options;
   });
   const pollMs = options.pollMs;
+  const enabled = options.enabled !== false;
+  const optional = Boolean(options.optional);
 
   useEffect(() => {
+    if (!enabled) return;
     const supabase = createClient();
     let channel: RealtimeChannel | null = null;
     let cancelled = false;
+    let down = false;
     let attempt = 0;
     let retry: ReturnType<typeof setTimeout> | null = null;
     let everUp = false;
@@ -82,16 +95,17 @@ export function useRealtime(name: string, configure: (channel: RealtimeChannel) 
       retry = setTimeout(() => {
         retry = null;
         // voltou sozinho enquanto esperava: não precisa recriar
-        if (!cancelled && tracker.isDown(name)) void connect();
-      }, retryDelayMs(attempt++));
+        if (!cancelled && down) void connect();
+      }, optional ? Math.min(retryDelayMs(attempt++) * 4, 60_000) : retryDelayMs(attempt++));
     };
 
     const drop = (event: string, detail?: string) => {
       if (cancelled) return;
-      const alreadyDown = tracker.isDown(name);
-      tracker.down(name, Date.now());
+      const alreadyDown = down;
+      down = true;
+      if (!optional) tracker.down(name, Date.now());
       if (!alreadyDown) {
-        setTimeout(notify, DOWN_NOTICE_MS + 100);
+        if (!optional) setTimeout(notify, DOWN_NOTICE_MS + 100);
         logEvent(topic, event, detail);
       }
       scheduleReconnect();
@@ -108,16 +122,18 @@ export function useRealtime(name: string, configure: (channel: RealtimeChannel) 
       if (cancelled) return;
       if (data.session) await supabase.realtime.setAuth(data.session.access_token);
       if (cancelled) return;
-      const ch = configureRef.current(supabase.channel(name));
+      const ch = configureRef.current(supabase.channel(name, optionsRef.current.private ? { config: { private: true } } : undefined));
       channel = ch;
       ch.subscribe((status, err) => {
         if (cancelled || channel !== ch) return;
         if (status === 'SUBSCRIBED') {
           attempt = 0;
-          const downMs = tracker.up(name, Date.now());
+          const downMs = optional ? null : tracker.up(name, Date.now());
+          const wasDown = down;
+          down = false;
           notify();
           if (downMs !== null) logEvent(topic, 'recovered', undefined, downMs);
-          if (everUp || downMs !== null) resync();
+          if (everUp || wasDown) resync();
           everUp = true;
         } else if (status === 'CHANNEL_ERROR') drop('error', err?.message);
         else if (status === 'TIMED_OUT') drop('timeout');
@@ -161,7 +177,7 @@ export function useRealtime(name: string, configure: (channel: RealtimeChannel) 
     // canal que ficou mudo sem avisar: confere a cada 20 s
     const watchdog = setInterval(() => {
       if (cancelled || !channel || retry) return;
-      if (channel.state !== 'joined' && !tracker.isDown(name)) drop('stale', channel.state);
+      if (channel.state !== 'joined' && !down) drop('stale', channel.state);
     }, 20_000);
 
     const poll = pollMs ? setInterval(() => document.visibilityState === 'visible' && resync(), pollMs) : null;
@@ -179,5 +195,5 @@ export function useRealtime(name: string, configure: (channel: RealtimeChannel) 
       tracker.up(name, Date.now());
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [name, pollMs]);
+  }, [name, pollMs, enabled, optional]);
 }
