@@ -58,7 +58,8 @@ CHECKS=$(cat <<'SQL'
   (35, 'Mensagens rápidas (0042)', to_regclass('public.quick_replies') is not null),
   (36, 'Fechamento da conversa (0043)', (to_regprocedure('public.send_group_message(uuid,text,uuid,boolean)') is not null
        or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb)') is not null
-       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[])') is not null)
+       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[])') is not null
+       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[],boolean)') is not null)
       and exists (select 1 from information_schema.columns
                   where table_schema = 'public' and table_name = 'groups' and column_name = 'closed_at')),
   (37, 'Fotos de perfil (0044)', to_regclass('public.contact_avatars') is not null),
@@ -105,7 +106,8 @@ CHECKS=$(cat <<'SQL'
   (63, 'Sincronizar contatos (0072)', to_regprocedure('public.request_contacts_sync()') is not null),
   (64, 'Contatos com o nome salvo (0073)', to_regprocedure('public.save_wa_contacts(uuid,jsonb)') is not null),
   (65, 'Enviar áudio (0074)', to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb)') is not null
-       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[])') is not null),
+       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[])') is not null
+       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[],boolean)') is not null),
   (66, 'Nome salvo pelo número (0075)', to_regprocedure('public.phone_key(text)') is not null),
   (67, 'Verificação completa cliente × equipe (0076)', to_regclass('public.group_participants_lid_idx') is not null),
   (68, 'Número do LID pela sessão (0077)', to_regprocedure('public.lid_phone(uuid,text)') is not null),
@@ -261,9 +263,10 @@ CHECKS=$(cat <<'SQL'
   (198, 'Revisão e aprendizado do sem resposta (0207)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%no_reply%')),
   (199, 'Marcar como respondida definitivo (0208)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%sustentam o%')),
   (200, 'Correção do registro da revisão (0209)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%v_company%')),
-  (201, 'Registro das quedas sem tempo em branco (0210)', exists (select 1 from pg_proc where proname = 'log_realtime_event' and pronamespace = 'public'::regnamespace and prosrc like '%p_down_ms is null%')),
   (201, 'Análise da conversa por IA (0210)', to_regprocedure('public.conversation_ai_summary(integer)') is not null),
-  (202, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (202, 'Registro das quedas sem tempo em branco (0212)', exists (select 1 from pg_proc where proname = 'log_realtime_event' and pronamespace = 'public'::regnamespace and prosrc like '%p_down_ms is null%')),
+  (203, 'Envio no grupo como no privado: fase 2 (0211)', to_regprocedure('public.resend_group_message(uuid,uuid)') is not null),
+  (204, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 SQL
 )
 VERSIONS=$(ls migrations | grep -E '^0[0-9]{3}_' | grep -v '^0001_' | cut -c1-4 | paste -sd, -)

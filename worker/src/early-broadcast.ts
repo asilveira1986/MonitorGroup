@@ -59,3 +59,37 @@ export async function sendEarly(
     clearTimeout(timer);
   }
 }
+
+/** Aviso antecipado de um envio do grupo: a fila da conversa passa a mostrar "Enviada" (✓) na hora; a mensagem real chega depois. */
+export function groupEarlyPayload(i: { outgoingId: string; groupId: string; waMessageId: string; sentAt: string }) {
+  return {
+    table: 'outgoing_messages',
+    op: 'EARLY',
+    row: { id: i.outgoingId, group_id: i.groupId, status: 'sent', wa_message_id: i.waMessageId, sent_at: i.sentAt, error: null },
+  };
+}
+
+/** Envia um aviso qualquer pela API HTTP do Realtime, num canal privado (`topic`). Nunca lança: o aviso é só um acelerador. */
+export async function sendBroadcast(
+  cfg: { supabaseUrl: string; serviceKey: string },
+  topic: string,
+  payload: unknown,
+  fetchImpl: Fetch = fetch as unknown as Fetch,
+  timeoutMs = 2000,
+): Promise<boolean> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(`${cfg.supabaseUrl.replace(/\/+$/, '')}/realtime/v1/api/broadcast`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', apikey: cfg.serviceKey, authorization: `Bearer ${cfg.serviceKey}` },
+      body: JSON.stringify({ messages: [{ topic, event: 'chg', payload, private: true }] }),
+      signal: ctl.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}

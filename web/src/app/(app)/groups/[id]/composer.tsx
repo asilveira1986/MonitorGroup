@@ -226,10 +226,14 @@ export function Composer({
       const quotedId = replyTo?.id ?? null;
       onClearReply();
       start(async () => {
-        const res = await sendGroupMessage(groupId, body, quotedId, wasClosing, null, mentions);
+        let res = await sendGroupMessage(groupId, body, quotedId, wasClosing, null, mentions);
+        // outra aba ou outra pessoa acabou de mandar o mesmo texto (a trava do banco avisou): pergunta antes de repetir
+        if (!res.ok && res.duplicate && window.confirm('Esta mesma mensagem acabou de ser enviada. Enviar de novo?')) {
+          res = await sendGroupMessage(groupId, body, quotedId, wasClosing, null, mentions, true);
+        }
         track.drop(localId);
         if (!res.ok) {
-          toast.error(res.error);
+          if (!res.duplicate) toast.error(res.error);
           setText(typed);
           setPicked(wasPicked);
           setClosing(wasClosing);
@@ -578,6 +582,8 @@ export function OutgoingBubble({
   renderText,
   onRetried,
   onDiscarded,
+  onResend,
+  now,
 }: {
   item: OutgoingMessage;
   quoted?: Message;
@@ -586,6 +592,10 @@ export function OutgoingBubble({
   onRetried?: (item: OutgoingMessage) => void;
   /** descartada: sai da fila da conversa */
   onDiscarded?: (id: string) => void;
+  /** "Reenviar" num envio que nunca voltou do WhatsApp (0211) */
+  onResend?: (id: string) => void;
+  /** hora de referência (ms) para saber há quanto tempo foi enviado */
+  now?: number;
 }) {
   const [pending, start] = useTransition();
   const router = useRouter();
@@ -626,10 +636,25 @@ export function OutgoingBubble({
             {item.body && <p className="whitespace-pre-wrap break-words text-ink">{renderText ? renderText(item.body) : item.body}</p>}
           </>
         )}
-        <div className={cn('mt-1 flex items-center justify-end gap-1 text-[9px]', s.cls)}>
-          <s.icon className={cn('h-3 w-3', item.status === 'sending' && 'animate-spin')} aria-hidden />
-          {s.label}
-        </div>
+        {/* enviado pelo worker mas a mensagem nunca voltou do WhatsApp (mais de 5 min): pode não ter chegado ao grupo */}
+        {item.status === 'sent' && item.sent_at && now !== undefined && onResend && now - new Date(item.sent_at).getTime() > 5 * 60_000 ? (
+          <div className="mt-1 flex items-center justify-end gap-1.5 text-[9px] font-semibold text-warning-ink">
+            <Clock className="h-3 w-3" aria-hidden /> Sem confirmação do WhatsApp
+            <button
+              onClick={() => onResend(item.id)}
+              disabled={pending}
+              className="inline-flex items-center gap-0.5 rounded-md border border-warning/40 bg-surface px-1.5 py-0.5 text-[10px] font-semibold hover:bg-warning/10 disabled:opacity-50"
+              title="O WhatsApp não confirmou a chegada desta mensagem. Se o grupo não recebeu, envie de novo."
+            >
+              <RotateCcw className="h-3 w-3" aria-hidden /> Reenviar
+            </button>
+          </div>
+        ) : (
+          <div className={cn('mt-1 flex items-center justify-end gap-1 text-[9px]', s.cls)}>
+            <s.icon className={cn('h-3 w-3', item.status === 'sending' && 'animate-spin')} aria-hidden />
+            {s.label}
+          </div>
+        )}
         {item.status === 'failed' && (
           <div className="mt-1 border-t border-critical/20 pt-1.5">
             {item.error && <p className="text-[9px] text-critical-ink">{item.error}</p>}

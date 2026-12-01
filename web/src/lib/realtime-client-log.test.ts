@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
 const MIGRATION = readFileSync(new URL('../../../supabase/migrations/0204_realtime_client_log.sql', import.meta.url), 'utf8');
-const FIX = readFileSync(new URL('../../../supabase/migrations/0210_realtime_log_null_fix.sql', import.meta.url), 'utf8');
+const FIX = readFileSync(new URL('../../../supabase/migrations/0212_realtime_log_null_fix.sql', import.meta.url), 'utf8');
 const CO = '00000000-0000-0000-0000-0000000000c1';
 const U1 = '00000000-0000-0000-0000-0000000000e1';
 

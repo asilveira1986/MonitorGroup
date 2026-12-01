@@ -66,3 +66,23 @@ export function privateFailureAlert(input: {
     userIds: [...new Set([input.sender, input.responsible].filter((id): id is string => Boolean(id)))],
   };
 }
+
+/** Alerta em tela de uma mensagem de grupo que não foi entregue: título, descrição e quem recebe (quem escreveu). */
+export function groupFailureAlert(input: {
+  groupName: string | null;
+  body: string | null;
+  messageType: string;
+  code: string | null;
+  retries: number;
+  sender: string | null;
+}): { title: string; description: string; userIds: string[] } {
+  const who = input.groupName?.trim() || 'o grupo';
+  const text = input.body?.trim() ? `"${input.body.trim().slice(0, 120)}${input.body.trim().length > 120 ? '…' : ''}"` : (TYPE_LABEL[input.messageType] ?? 'A mensagem');
+  const tries = input.retries > 0 ? ` mesmo depois de ${input.retries} ${input.retries === 1 ? 'reenvio automático' : 'reenvios automáticos'}` : '';
+  const reason = input.code ? ` (código ${input.code})` : '';
+  return {
+    title: `Mensagem não entregue no grupo ${who}`,
+    description: `${text} não chegou ao grupo: o WhatsApp recusou o envio${tries}${reason}. Abra a conversa e envie de novo.`,
+    userIds: input.sender ? [input.sender] : [],
+  };
+}
