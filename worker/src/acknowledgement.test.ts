@@ -77,3 +77,16 @@ test('agradecimento logo depois da equipe (isThanksAfterTeam)', () => {
   }
   assert.equal(isThanksAfterTeam('image', 'obrigado'), false);
 });
+
+test('"por nada", "de nada" e "disponha" depois da equipe são cortesia, não pendência', () => {
+  for (const ok of ['por nada', 'Por nada!', 'de nada', 'De nada, Bianca', 'disponha', 'Imagina, disponha 🙏', 'Sempre às ordens']) {
+    assert.equal(isThanksAfterTeam('text', ok), true, ok);
+  }
+  for (const ok of ['por nada', 'de nada', 'Disponha!', 'imagina', 'às ordens']) {
+    assert.equal(isAcknowledgement('text', ok), true, ok);
+  }
+  // "nada" como problema continua pedindo resposta
+  for (const no of ['Não recebi nada, obrigado', 'por nada ainda não chegou o documento', 'nada ainda']) {
+    assert.equal(isThanksAfterTeam('text', no), false, no);
+  }
+});

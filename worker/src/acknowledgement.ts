@@ -16,7 +16,7 @@
 const ACKNOWLEDGEMENTS = new Set([
   'ok', 'okay', 'oks', 'okk', 'blz', 'beleza', 'obrigado', 'obrigada', 'obg', 'brigado', 'brigada', 'valeu', 'vlw',
   'show', 'top', 'perfeito', 'certo', 'ta bom', 'tá bom', 'tudo bem', 'combinado', 'entendi', 'otimo', 'ótimo',
-  'muito obrigado', 'muito obrigada', 'obrigado!', 'de nada', 'sim', 'ok obrigado', 'ok obrigada', 'joia', 'jóia',
+  'muito obrigado', 'muito obrigada', 'obrigado!', 'de nada', 'por nada', 'imagina', 'magina', 'disponha', 'as ordens', 'às ordens', 'sempre as ordens', 'sempre às ordens', 'sim', 'ok obrigado', 'ok obrigada', 'joia', 'jóia',
 ]);
 
 /** Palavras que, sozinhas ou combinadas, só agradecem ou confirmam. */
@@ -110,7 +110,7 @@ export function isAcknowledgement(type: string, body: string | null, phrases?: s
 
 /** Palavras de agradecimento/confirmação que, depois de uma mensagem da equipe, encerram o assunto. */
 const THANKS_RE =
-  /^(obrigad\w*|brigad\w*|obg|agradec\w*|grat[oa]s?|valeu|vlw|combinado|perfeit[oa]|otim[oa]|show|beleza|blz|ok|okay|okk|certo|entendi|entendido|maravilha|excelente|melhoras|recebi|recebid[oa]|top|joia|fechado|tranquilo|tmj|amem|amen)$/;
+  /^(obrigad\w*|brigad\w*|obg|agradec\w*|grat[oa]s?|valeu|vlw|combinado|perfeit[oa]|otim[oa]|show|beleza|blz|ok|okay|okk|certo|entendi|entendido|maravilha|excelente|melhoras|recebi|recebid[oa]|top|joia|fechado|tranquilo|tmj|amem|amen|disponha|imagina|magina|ordens|disposicao)$/;
 /** Palavras de pedido, dúvida ou problema: a mensagem pede resposta mesmo agradecendo. */
 const REQUEST_WORDS = new Set([
   'preciso', 'precisamos', 'precisa', 'poderia', 'poderiam', 'pode', 'podem', 'podes', 'consegue', 'conseguem', 'conseguiria',
@@ -132,6 +132,8 @@ export function isThanksAfterTeam(type: string, body: string | null): boolean {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    // "de nada" / "por nada": resposta de cortesia (a palavra "nada" sozinha seria sinal de problema: "não recebi nada")
+    .replace(/\b(?:de|por) nada\b/g, 'disponha')
     .split(/[^a-z]+/)
     .filter(Boolean);
   if (!words.length || words.length > 15) return false;
