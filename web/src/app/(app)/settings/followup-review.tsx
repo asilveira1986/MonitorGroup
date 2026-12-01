@@ -10,7 +10,7 @@ import { markFollowupAsRequest } from './actions/followup-review';
 
 export type FollowupReviewRow = {
   id: number;
-  kind: 'not_pending' | 'soft_courtesy';
+  kind: 'not_pending' | 'soft_courtesy' | 'no_reply';
   group_id: string | null;
   group_name: string | null;
   body: string | null;
@@ -21,8 +21,8 @@ export type FollowupReviewRow = {
 };
 
 /**
- * Revisão das pendências (0206): o que a equipe dispensou à mão ("Não está pendente") e o que a regra de resposta curta tratou
- * como cortesia, nos últimos 14 dias. A mesma frase dispensada por duas pessoas entra sozinha em "Mensagens a ignorar";
+ * Revisão das pendências (0206/0207): o que a equipe dispensou à mão ("Não está pendente" e "Marcar como respondida" do sem
+ * resposta) e o que a regra de resposta curta tratou como cortesia, nos últimos 14 dias. A mesma frase dispensada por duas pessoas entra sozinha em "Mensagens a ignorar";
  * "Era pedido" desfaz e a conversa volta a ser pendente.
  */
 export function FollowupReview({ rows, timeZone, disabled }: { rows: FollowupReviewRow[]; timeZone?: string; disabled: boolean }) {
@@ -37,6 +37,7 @@ export function FollowupReview({ rows, timeZone, disabled }: { rows: FollowupRev
     });
   const manual = rows.filter((r) => r.kind === 'not_pending');
   const soft = rows.filter((r) => r.kind === 'soft_courtesy');
+  const noReply = rows.filter((r) => r.kind === 'no_reply');
   const section = (title: string, hint: string, list: FollowupReviewRow[]) => (
     <div>
       <h3 className="text-sm font-semibold">{title}</h3>
@@ -94,10 +95,11 @@ export function FollowupReview({ rows, timeZone, disabled }: { rows: FollowupRev
     <Card>
       <CardHeader
         title="Revisão das pendências"
-        description="O que a equipe dispensou à mão e o que o sistema tratou como cortesia. Se algo era um pedido de verdade, use Era pedido: a regra aprende."
+        description="O que a equipe dispensou à mão (pendente e sem resposta) e o que o sistema tratou como cortesia. Se algo era um pedido de verdade, use Era pedido: a regra aprende."
       />
       <div className="space-y-5 p-4 sm:p-5">
         {section('Dispensadas à mão (Não está pendente)', 'A mesma frase dispensada por duas pessoas diferentes passa a ser ignorada sozinha.', manual)}
+        {section('Sem resposta marcadas como respondidas à mão', 'Mensagens do cliente que estavam em Aguardando resposta e alguém marcou como respondida. Se a mesma frase curta foi marcada por duas pessoas, passa a ser ignorada sozinha.', noReply)}
         {section('Tratadas como cortesia pela regra de resposta curta', 'Resposta curta logo depois da equipe, sem pergunta, pedido, número nem problema.', soft)}
       </div>
     </Card>

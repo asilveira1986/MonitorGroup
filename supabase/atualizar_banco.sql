@@ -321,7 +321,8 @@ begin
   (195, 'Registro das quedas do tempo real (0204)', to_regprocedure('public.realtime_client_log_stats(integer)') is not null),
   (196, 'Aviso das conversas privadas por Broadcast (0205)', to_regprocedure('public.private_broadcast()') is not null),
   (197, 'Pendência: motivo, versão das regras e aprendizado (0206)', to_regprocedure('public.followup_review(integer)') is not null),
-  (198, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (198, 'Revisão e aprendizado do sem resposta (0207)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%no_reply%')),
+  (199, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -330,7 +331,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -27530,6 +27531,79 @@ grant execute on function public.followup_mark_request(bigint) to authenticated;
 $mig0206$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0207_pending_review.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0207', $mig0207$
+-- "Sem resposta" (Aguardando resposta) no mesmo formato da pendência da conversa (0206): revisão e aprendizado.
+--
+--  * "Marcar como respondida" (mark_group_answered) passa a guardar o texto da mensagem que estava sem resposta
+--    (followup_feedback, kind 'no_reply'), para aparecer na Revisão das pendências.
+--  * A mesma frase curta marcada como respondida por duas pessoas diferentes entra sozinha em Mensagens a ignorar
+--    (followup_learn conta os dois tipos de dispensa juntos).
+--  * "Era pedido" na revisão devolve a mensagem ao "aguardando resposta" e remove a frase das ignoradas.
+
+alter table public.followup_feedback drop constraint if exists followup_feedback_kind_check;
+alter table public.followup_feedback
+  add constraint followup_feedback_kind_check check (kind in ('not_pending', 'soft_courtesy', 'no_reply'));
+
+create or replace function public.mark_group_answered(p_group_id uuid)
+returns void
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_msg  public.messages;
+  v_name text;
+begin
+  if not public.is_active_user() then
+    raise exception 'not authorized';
+  end if;
+  -- a mensagem do cliente que estava sem resposta: o texto fica para a revisão e para o sistema aprender as cortesias
+  select m.* into v_msg from public.groups g join public.messages m on m.id = g.pending_message_id
+   where g.id = p_group_id and not m.from_team;
+  if v_msg.id is not null and nullif(btrim(v_msg.body), '') is not null then
+    select coalesce(nullif(btrim(full_name), ''), split_part(email, '@', 1)) into v_name from public.profiles where id = auth.uid();
+    insert into public.followup_feedback (company_id, group_id, message_id, kind, body, norm, created_by, created_by_name)
+    values (v_msg.company_id, p_group_id, v_msg.id, 'no_reply', btrim(v_msg.body), public.followup_norm(v_msg.body), auth.uid(), v_name);
+  end if;
+  update public.groups set pending_since = null, pending_message_id = null, pending_count = 0
+   where id = p_group_id;
+  update public.alerts set status = 'resolved', resolved_at = now()
+   where group_id = p_group_id and type = 'no_response' and status <> 'resolved';
+end;
+$$;
+grant execute on function public.mark_group_answered(uuid) to authenticated;
+
+-- aprende com os dois tipos de dispensa à mão
+create or replace function public.followup_learn()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  v_people integer;
+begin
+  if new.kind not in ('not_pending', 'no_reply') or new.norm = '' then
+    return new;
+  end if;
+  if cardinality(string_to_array(new.norm, ' ')) > 8 or length(new.norm) > 60 or coalesce(new.body, '') ~ '[?@]|[0-9]|https?:|www\.' then
+    return new;
+  end if;
+  select count(distinct f.created_by) into v_people
+    from public.followup_feedback f
+   where f.company_id = new.company_id and f.kind in ('not_pending', 'no_reply') and f.norm = new.norm
+     and f.reverted_at is null and f.created_at > now() - interval '60 days';
+  if v_people >= 2 then
+    update public.app_settings s
+       set ignore_phrases = array_append(s.ignore_phrases, btrim(new.body))
+     where s.company_id = new.company_id
+       and not exists (select 1 from unnest(s.ignore_phrases) p where public.followup_norm(p) = new.norm)
+       and not exists (select 1 from unnest(s.followup_not_courtesy) p where public.followup_norm(p) = new.norm);
+    update public.followup_feedback set learned_at = now()
+     where company_id = new.company_id and kind in ('not_pending', 'no_reply') and norm = new.norm and learned_at is null and reverted_at is null;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.followup_learn() from public, anon, authenticated;
+$mig0207$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -27795,6 +27869,7 @@ from (values
   (195, 'Registro das quedas do tempo real (0204)', to_regprocedure('public.realtime_client_log_stats(integer)') is not null),
   (196, 'Aviso das conversas privadas por Broadcast (0205)', to_regprocedure('public.private_broadcast()') is not null),
   (197, 'Pendência: motivo, versão das regras e aprendizado (0206)', to_regprocedure('public.followup_review(integer)') is not null),
-  (198, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (198, 'Revisão e aprendizado do sem resposta (0207)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%no_reply%')),
+  (199, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
