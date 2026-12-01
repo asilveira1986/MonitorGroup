@@ -33,7 +33,9 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
   const profile = await requireProfile();
   const supabase = await createClient();
 
-  const [{ data: group }, { data: msgs }, { data: settings }, { data: stats }] = await Promise.all([
+  const recentlySent = minutesAgo(5);
+  // tudo numa ida só ao banco (cada ida custa uma viagem de rede): o grupo, as mensagens e o que a tela precisa
+  const [{ data: group }, { data: msgs }, { data: settings }, { data: stats }, { data: members }, { data: typeInd }, { data: outgoing }, { data: canReplyHere }, { data: canDemandsHere }, { data: canAlertsHere }, { data: sectors }, { data: groupMembers }, { data: quickReplies }, { data: closingCfg }, , { data: canPrivate }, { data: tagRows }] = await Promise.all([
     supabase.from('groups').select('*, team_members(name)').eq('id', id).maybeSingle(),
     // só as mais recentes; as anteriores são carregadas ao rolar a conversa
     supabase
@@ -46,16 +48,6 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
     appSettings(),
     // indicadores calculados no banco
     supabase.rpc('group_stats', { p_group_id: id, p_days: 30 }),
-  ]);
-  const recentlySent = minutesAgo(5);
-  // quando foi enviada a mensagem do trecho da pendência (pode estar além das mensagens carregadas)
-  const followupMessageId = (group as { followup_message_id?: string | null } | null)?.followup_message_id ?? null;
-  const followupMessageAt: string | null = followupMessageId
-    ? ((msgs ?? []).find((m) => m.id === followupMessageId)?.sent_at ??
-      (await supabase.from('messages').select('sent_at').eq('id', followupMessageId).maybeSingle()).data?.sent_at ??
-      null)
-    : null;
-  const [{ data: members }, { data: typeInd }, { data: outgoing }, { data: canReplyHere }, { data: canDemandsHere }, { data: canAlertsHere }, { data: sectors }, { data: groupMembers }, { data: quickReplies }, { data: closingCfg }, { data: groupPhoto }, { data: canPrivate }, { data: tagRows }] = await Promise.all([
     supabase.from('team_members').select('id, name, active').order('name'),
     supabase.from('my_indicators').select('params').eq('key', 'tipo_demanda').maybeSingle(),
     // respostas do painel que ainda não voltaram pelo WhatsApp
@@ -76,13 +68,23 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
     supabase.from('quick_replies').select('id, shortcut, title, body').order('shortcut'),
     // à parte: sem o script 0043 a coluna não existe e o resto da tela segue normal
     appSettings(),
-    // imagem do grupo (guardada pelo worker)
-    supabase.from('contact_avatars').select('path').eq('jid', group?.jid ?? '').maybeSingle(),
+    // imagem do grupo (guardada pelo worker): depende do grupo, busca logo depois
+    Promise.resolve({ data: null }),
     // "Chamar no privado" (0069): administradores e atendentes, com o módulo ligado (0114)
     supabase.rpc('can_use_private_chats'),
     // etiquetas de clientes (0103)
     supabase.from('customer_tags').select('id, name, color').order('name'),
   ]);
+  // o que depende do grupo, também junto: a imagem dele e a hora da mensagem da pendência (pode estar além das mensagens carregadas)
+  const followupMessageId = (group as { followup_message_id?: string | null } | null)?.followup_message_id ?? null;
+  const followupInLoaded = followupMessageId ? (msgs ?? []).find((m) => m.id === followupMessageId)?.sent_at ?? null : null;
+  const [{ data: groupPhoto }, { data: followupRow }] = await Promise.all([
+    supabase.from('contact_avatars').select('path').eq('jid', group?.jid ?? '').maybeSingle(),
+    followupMessageId && !followupInLoaded
+      ? supabase.from('messages').select('sent_at').eq('id', followupMessageId).maybeSingle()
+      : Promise.resolve({ data: null as { sent_at: string } | null }),
+  ]);
+  const followupMessageAt: string | null = followupMessageId ? (followupInLoaded ?? followupRow?.sent_at ?? null) : null;
   const categories = (typeInd?.params as { categories?: { name: string }[] } | undefined)?.categories;
   if (!group) notFound();
   const g = group as Group;

@@ -14,6 +14,11 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  experimental: {
+    // voltar a uma tela visitada há pouco abre na hora (cache do navegador, 20 s); antes cada troca de tela ia ao servidor
+    // e ao banco de novo. As mudanças feitas pela própria pessoa e as atualizações automáticas (router.refresh) limpam esse cache.
+    staleTimes: { dynamic: 20, static: 180 },
+  },
   async headers() {
     return [
       { source: '/:path*', headers: securityHeaders },

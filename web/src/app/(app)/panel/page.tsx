@@ -19,7 +19,7 @@ export const metadata: Metadata = { title: 'Monitor Group · Painel de grupos' }
 export default async function PanelPage() {
   const profile = await requireMenu('/panel');
   const supabase = await createClient();
-  const [{ data, error }, { data: groupSectors }, { data: sectors }, { data: team }, { data: myIds }, { data: settings }, { data: adminRows }] = await Promise.all([
+  const [{ data, error }, { data: groupSectors }, { data: sectors }, { data: team }, { data: myIds }, { data: settings }, { data: adminRows }, { data: photoRows }] = await Promise.all([
     supabase.rpc('groups_panel'),
     supabase.from('groups').select('*'),
     supabase.from('sectors').select('id, name').order('name'),
@@ -29,6 +29,8 @@ export default async function PanelPage() {
     appSettings(),
     // pessoas da equipe que são administradores (0162): valem como responsáveis de todos os grupos, se a empresa deixa
     supabase.rpc('admin_team_member_ids'),
+    // grupos com imagem guardada (junto com o resto: uma ida ao banco só)
+    supabase.from('contact_avatars').select('jid').like('jid', '%@g.us').not('path', 'is', null),
   ]);
   const adminsOn = settings?.admins_responsible_all === true;
   const adminIds: string[] = adminsOn ? ((adminRows ?? []) as string[]) : [];
@@ -43,7 +45,6 @@ export default async function PanelPage() {
     removed_at?: string | null;
   } & FollowupInfo;
   const infoOf = new Map(((groupSectors ?? []) as unknown as GroupInfo[]).map((g) => [g.id, g]));
-  const { data: photoRows } = await supabase.from('contact_avatars').select('jid').like('jid', '%@g.us').not('path', 'is', null);
   const withPhoto = new Set((photoRows ?? []).map((r) => r.jid as string));
   const teamName = new Map((team ?? []).map((t) => [t.id as string, t.name as string]));
   const responsiblesOf = (i: GroupInfo | undefined) =>
