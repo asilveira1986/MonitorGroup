@@ -7,6 +7,7 @@ import { PGlite } from '@electric-sql/pglite';
 
 const M0167 = readFileSync(new URL('../../../supabase/migrations/0167_conversation_followup.sql', import.meta.url), 'utf8');
 const M0206 = readFileSync(new URL('../../../supabase/migrations/0206_followup_transparency.sql', import.meta.url), 'utf8');
+const M0209 = readFileSync(new URL('../../../supabase/migrations/0209_fix_feedback_company.sql', import.meta.url), 'utf8');
 const CO = '00000000-0000-0000-0000-0000000000c1';
 const ADMIN = '00000000-0000-0000-0000-0000000000a1';
 const BIA = '00000000-0000-0000-0000-0000000000b1';
@@ -27,12 +28,13 @@ async function setup() {
     create function public.visible_group_ids() returns uuid[] language sql stable as $$ select array['${G}'::uuid, '${G2}'::uuid] $$;
     create table public.app_settings (company_id uuid primary key, ignore_phrases text[] not null default '{}');
     create table public.groups (id uuid primary key, company_id uuid, name text);
-    create table public.messages (id uuid primary key default gen_random_uuid(), company_id uuid, group_id uuid, from_team boolean default false, body text, opens_pending boolean default true);
+    create table public.messages (id uuid primary key default gen_random_uuid(), group_id uuid, from_team boolean default false, body text, opens_pending boolean default true);
     create table public.activity_log (id bigserial primary key, company_id uuid, user_id uuid, user_email text, user_name text,
       category text, action text, entity text, entity_id text, summary text, details jsonb);
   `);
   await db.exec(M0167);
   await db.exec(M0206);
+  await db.exec(M0209);
   await db.exec(`
     insert into public.companies values ('${CO}');
     insert into public.profiles values ('${ADMIN}', '${CO}', 'ana@x.com', 'Ana', 'admin'), ('${BIA}', '${CO}', 'bia@x.com', 'Bia', 'agent'), ('${CAIO}', '${CO}', 'caio@x.com', 'Caio', 'agent');
@@ -49,7 +51,7 @@ async function setup() {
   };
   // marca a pendência do grupo com uma mensagem do cliente e dispensa
   const dismiss = async (uid: string, group: string, body: string) => {
-    const m = (await db.query<{ id: string }>(`insert into public.messages (company_id, group_id, body) values ('${CO}', $1, $2) returning id`, [group, body])).rows[0].id;
+    const m = (await db.query<{ id: string }>(`insert into public.messages (group_id, body) values ($1, $2) returning id`, [group, body])).rows[0].id;
     await db.query(`update public.groups set followup_message_id = $1, followup_status = 'company', followup_kind = 'reply' where id = $2`, [m, group]);
     return as(uid, 'select public.dismiss_group_followup($1)', [group]);
   };
