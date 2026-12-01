@@ -49,7 +49,8 @@ type FollowupKind =
   | 'delivered'
   | 'closed'
   | 'thanked'
-  | 'confirmed'; // cliente confirmou que viu/recebeu o que a equipe prometeu
+  | 'confirmed' // cliente confirmou que viu/recebeu o que a equipe prometeu
+  | 'reacted'; // a equipe reagiu (👍) à mensagem do cliente, e a reação conta como resposta (0111)
 
 type FollowupResult = {
   status: FollowupStatus | null;
@@ -82,6 +83,8 @@ type FollowupOptions = {
   deliveryPhrases?: string[] | null;
   /** frases que nunca valem como cortesia (marcadas como "Era pedido") */
   notCourtesy?: string[] | null;
+  /** reações da equipe às mensagens (já filtradas: só quando "reação da equipe conta como resposta" está ligado) */
+  teamReactions?: { messageId: string; at: number }[] | null;
   timeZone: string;
   businessEnd: string;
 };
@@ -500,6 +503,13 @@ export function classifyFollowup(messages: FollowupMessage[], opts: FollowupOpti
     set('company', asks ? 'question' : 'reply', m);
   }
 
+  // a equipe reagiu (👍) à mensagem do cliente que sustenta a pendência: conta como resposta, como no "aguardando resposta" (0111).
+  // Só vale para a mensagem mais recente do cliente (se ele escreveu de novo depois, a reação foi à anterior) e não encerra promessa da equipe
+  const target = s.msg;
+  if (s.status === 'company' && (s.kind === 'question' || s.kind === 'reply' || s.kind === 'received') && target && opts.teamReactions?.some((r) => r.messageId === target.id && r.at >= target.at)) {
+    set('resolved', 'reacted', target);
+  }
+
   if (!s.status || !s.kind || !s.msg) {
     return { status: null, kind: null, reason: null, excerpt: null, trigger: null, messageId: null, since: null, dueAt: null, actor: null, why: null, softIds: soft };
   }
@@ -707,4 +717,5 @@ const REASON: Record<FollowupKind, string> = {
   closed: 'Conversa encerrada pela equipe',
   thanked: 'Cliente agradeceu depois do retorno',
   confirmed: 'Cliente confirmou que recebeu o que foi prometido',
+  reacted: 'Equipe reagiu à mensagem do cliente',
 };

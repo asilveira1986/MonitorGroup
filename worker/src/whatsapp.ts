@@ -562,7 +562,21 @@ export class WhatsAppManager {
       await db.from('groups').update({ followup_updated_at: now }).eq('id', groupId);
       return;
     }
+    // reação da equipe (👍) a uma mensagem do cliente conta como resposta quando a empresa deixa ligado (0111)
+    let teamReactions: { messageId: string; at: number }[] = [];
+    if ((settings as { reaction_answers?: boolean }).reaction_answers !== false && messages.length) {
+      const { data: reacts } = await db
+        .from('message_reactions')
+        .select('message_id, reacted_at, emoji')
+        .eq('group_id', groupId)
+        .eq('from_team', true)
+        .in('message_id', messages.map((m) => m.id));
+      teamReactions = ((reacts ?? []) as { message_id: string; reacted_at: string; emoji: string | null }[])
+        .filter((r) => r.emoji)
+        .map((r) => ({ messageId: r.message_id, at: new Date(r.reacted_at).getTime() }));
+    }
     const r = classifyFollowup(considered, {
+      teamReactions,
       commitmentVerbs: settings.demand_commitment_verbs ?? DEFAULT_COMMITMENT_VERBS,
       commitmentPhrases: settings.demand_commitment_keywords ?? [],
       requestPhrases: settings.followup_request_phrases,
@@ -2496,6 +2510,8 @@ export class WhatsAppManager {
     else if (d.fromTeam) {
       const { data: answered } = await db.rpc('answer_by_reaction', { p_message: target.id });
       if (answered) logger.info({ group: group.id }, 'grupo respondido por reação da equipe');
+      // a pendência da conversa também considera a reação (não há mensagem nova para disparar o recálculo)
+      void this.refreshFollowup(session.companyId, group.id).catch((err) => logger.warn({ err, groupId: group.id }, 'falha ao recalcular a pendência depois da reação'));
     }
   }
 
