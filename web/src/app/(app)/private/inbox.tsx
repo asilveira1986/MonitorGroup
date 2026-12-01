@@ -1120,6 +1120,8 @@ export function PrivateInbox({
   const [tagFilter, setTagFilter] = useState('');
   // '' = todos os setores; 'none' = números sem setor
   const [sectorFilter, setSectorFilter] = useState('');
+  // '' = todos os responsáveis; 'none' = sem responsável; senão, o id do usuário
+  const [ownerFilter, setOwnerFilter] = useState('');
   const sectorOf = (c: PrivateChat) => (c.instance_id ? (sectors?.byInstance[c.instance_id] ?? null) : null);
   const sectorName = (id: string | null) => (id ? sectors?.options.find((s) => s.id === id)?.name : undefined);
   const [tab, setTab] = useState<Tab>('queue');
@@ -1308,11 +1310,14 @@ export function PrivateInbox({
   const base = needsOlder ? [...chats, ...older.filter((o) => !chats.some((c) => c.id === o.id))] : chats;
   // conversas abertas pela pesquisa que não estavam na lista carregada
   const all = pinned.length ? [...base, ...pinned.filter((p) => !base.some((c) => c.id === p.id))] : base;
+  // filtro por responsável: para quem vê a equipe, nas abas que misturam responsáveis (Todos e Finalizadas)
+  const showOwnerFilter = viewer.seesTeam && viewer.agents.length > 0 && (tab === 'team' || tab === 'closed');
   const list = [...all]
     .filter((c) => tab !== 'closed' || period.days === 0 || (c.closed_at ?? '') >= period.since)
     .filter((c) => !term || chatTitle(c).toLowerCase().includes(term) || (digits.length >= 3 && (c.phone ?? '').includes(digits)))
     .filter((c) => !tagFilter || (c.tags ?? []).includes(tagFilter))
     .filter((c) => !sectorFilter || (sectorFilter === 'none' ? !sectorOf(c) : sectorOf(c) === sectorFilter))
+    .filter((c) => !showOwnerFilter || !ownerFilter || (ownerFilter === 'none' ? !c.assigned_to : c.assigned_to === ownerFilter))
     .filter((c) => inTab(c, tab))
     .sort((a, b) => (activityOf(b) > activityOf(a) ? 1 : -1));
   const current = all.find((c) => c.id === selected) ?? null;
@@ -1395,7 +1400,7 @@ export function PrivateInbox({
             </button>
           ))}
         </div>
-        {(tags.length > 0 || (sectors && viewer.seesAll)) && (
+        {(tags.length > 0 || (sectors && viewer.seesAll) || showOwnerFilter) && (
           <div className="flex gap-2 border-b border-line px-3 py-2">
             {/* setor do número da conversa (0121): filtro só para administradores; os demais já veem só o seu setor (0134) */}
             {sectors && viewer.seesAll && (
@@ -1412,6 +1417,22 @@ export function PrivateInbox({
                   </option>
                 ))}
                 <option value="none">Sem setor</option>
+              </select>
+            )}
+            {showOwnerFilter && (
+              <select
+                value={ownerFilter}
+                onChange={(e) => setOwnerFilter(e.target.value)}
+                aria-label="Filtrar por responsável"
+                className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 text-base text-ink outline-none focus:border-brand-line sm:text-xs"
+              >
+                <option value="">Todos os responsáveis</option>
+                <option value="none">Sem responsável</option>
+                {viewer.agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.id === viewer.me ? `${a.name} (você)` : a.name}
+                  </option>
+                ))}
               </select>
             )}
             {tags.length > 0 && (
@@ -1461,7 +1482,7 @@ export function PrivateInbox({
         <ul className="min-h-0 flex-1 overflow-y-auto">
           {list.length === 0 && (
             <li className="p-6 text-center text-sm text-muted">
-              {term || tagFilter || sectorFilter ? 'Nenhuma conversa encontrada.' : tab === 'queue' ? 'Nenhum atendimento aguardando.' : tab === 'mine' ? 'Você não está com nenhum atendimento em andamento.' : tab === 'closed' ? (period.days === 0 ? 'Nenhum atendimento finalizado.' : `Nenhum atendimento finalizado nos últimos ${period.days} dias.`) : 'Nenhuma conversa ainda. As mensagens no privado aparecem aqui; use o botão + para iniciar uma.'}
+              {term || tagFilter || sectorFilter || (showOwnerFilter && ownerFilter) ? 'Nenhuma conversa encontrada.' : tab === 'queue' ? 'Nenhum atendimento aguardando.' : tab === 'mine' ? 'Você não está com nenhum atendimento em andamento.' : tab === 'closed' ? (period.days === 0 ? 'Nenhum atendimento finalizado.' : `Nenhum atendimento finalizado nos últimos ${period.days} dias.`) : 'Nenhuma conversa ainda. As mensagens no privado aparecem aqui; use o botão + para iniciar uma.'}
             </li>
           )}
           {list.map((c) => {
