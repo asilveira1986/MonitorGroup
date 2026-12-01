@@ -94,7 +94,6 @@ export type Group = {
   monitored: boolean;
   sla_minutes: number | null;
   pending_since: string | null;
-  pending_message_id?: string | null;
   pending_count: number;
   last_message_at: string | null;
   last_client_message_at: string | null;

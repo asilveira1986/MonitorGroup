@@ -322,7 +322,8 @@ begin
   (196, 'Aviso das conversas privadas por Broadcast (0205)', to_regprocedure('public.private_broadcast()') is not null),
   (197, 'Pendência: motivo, versão das regras e aprendizado (0206)', to_regprocedure('public.followup_review(integer)') is not null),
   (198, 'Revisão e aprendizado do sem resposta (0207)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%no_reply%')),
-  (199, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (199, 'Marcar como respondida definitivo (0208)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%sustentam o%')),
+  (200, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -331,7 +332,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -27604,6 +27605,58 @@ revoke all on function public.followup_learn() from public, anon, authenticated;
 $mig0207$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0208_mark_answered_durable.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0208', $mig0208$
+-- "Marcar como respondida" (mark_group_answered): corrige para valer de verdade e nunca falhar por causa do registro.
+--
+--  * Antes só zerava as colunas do grupo; as mensagens do cliente continuavam contando como "pedem resposta" e qualquer
+--    recálculo do grupo (rebuild_group_state) trazia o "Sem resposta há N horas" de volta. Agora as mensagens que sustentam o
+--    "sem resposta" (a partir de pending_since) deixam de pedir resposta.
+--  * O registro para a revisão/aprendizado (0207) fica num bloco à parte: se falhar por qualquer motivo, a marcação segue.
+
+create or replace function public.mark_group_answered(p_group_id uuid)
+returns void
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_since timestamptz;
+  v_msg   public.messages;
+  v_name  text;
+begin
+  if not public.is_active_user() then
+    raise exception 'not authorized';
+  end if;
+  select pending_since into v_since from public.groups where id = p_group_id;
+
+  -- guarda o texto da mensagem que estava sem resposta (revisão e aprendizado); nunca impede a marcação
+  begin
+    select m.* into v_msg from public.groups g join public.messages m on m.id = g.pending_message_id
+     where g.id = p_group_id and not m.from_team;
+    if v_msg.id is not null and nullif(btrim(v_msg.body), '') is not null and v_msg.company_id is not null then
+      select coalesce(nullif(btrim(full_name), ''), split_part(email, '@', 1)) into v_name from public.profiles where id = auth.uid();
+      insert into public.followup_feedback (company_id, group_id, message_id, kind, body, norm, created_by, created_by_name)
+      values (v_msg.company_id, p_group_id, v_msg.id, 'no_reply', btrim(v_msg.body), public.followup_norm(v_msg.body), auth.uid(), v_name);
+    end if;
+  exception when others then
+    null;
+  end;
+
+  -- as mensagens que sustentam o "sem resposta" deixam de pedir resposta (senão um recálculo do grupo o traz de volta)
+  if v_since is not null then
+    update public.messages set opens_pending = false
+     where group_id = p_group_id and not from_team and opens_pending and sent_at >= v_since;
+  end if;
+
+  update public.groups set pending_since = null, pending_message_id = null, pending_count = 0
+   where id = p_group_id;
+  update public.alerts set status = 'resolved', resolved_at = now()
+   where group_id = p_group_id and type = 'no_response' and status <> 'resolved';
+end;
+$$;
+grant execute on function public.mark_group_answered(uuid) to authenticated;
+$mig0208$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -27870,6 +27923,7 @@ from (values
   (196, 'Aviso das conversas privadas por Broadcast (0205)', to_regprocedure('public.private_broadcast()') is not null),
   (197, 'Pendência: motivo, versão das regras e aprendizado (0206)', to_regprocedure('public.followup_review(integer)') is not null),
   (198, 'Revisão e aprendizado do sem resposta (0207)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%no_reply%')),
-  (199, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (199, 'Marcar como respondida definitivo (0208)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%sustentam o%')),
+  (200, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
