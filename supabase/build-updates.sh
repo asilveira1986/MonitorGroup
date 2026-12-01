@@ -256,7 +256,8 @@ CHECKS=$(cat <<'SQL'
   (193, 'Trava de mensagem privada repetida (0202)', exists (select 1 from pg_proc where proname = 'send_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%p_allow_duplicate%')),
   (194, 'Medição do atraso no envio (0203)', to_regprocedure('public.private_send_timing_stats(integer)') is not null),
   (195, 'Registro das quedas do tempo real (0204)', to_regprocedure('public.realtime_client_log_stats(integer)') is not null),
-  (196, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (196, 'Aviso das conversas privadas por Broadcast (0205)', to_regprocedure('public.private_broadcast()') is not null),
+  (197, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 SQL
 )
 VERSIONS=$(ls migrations | grep -E '^0[0-9]{3}_' | grep -v '^0001_' | cut -c1-4 | paste -sd, -)

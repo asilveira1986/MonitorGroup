@@ -319,7 +319,8 @@ begin
   (193, 'Trava de mensagem privada repetida (0202)', exists (select 1 from pg_proc where proname = 'send_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%p_allow_duplicate%')),
   (194, 'Medição do atraso no envio (0203)', to_regprocedure('public.private_send_timing_stats(integer)') is not null),
   (195, 'Registro das quedas do tempo real (0204)', to_regprocedure('public.realtime_client_log_stats(integer)') is not null),
-  (196, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (196, 'Aviso das conversas privadas por Broadcast (0205)', to_regprocedure('public.private_broadcast()') is not null),
+  (197, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -328,7 +329,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -27280,6 +27281,75 @@ grant execute on function public.realtime_client_log_stats(integer) to authentic
 $mig0204$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0205_private_broadcast.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0205', $mig0205$
+-- Aviso rápido das conversas privadas por Broadcast do Supabase (canal privado 'private:<empresa>').
+--
+-- O aviso por postgres_changes passa pela checagem de permissão do banco para cada usuário conectado e chegou a levar mais
+-- de 10 s com muita gente. Aqui o próprio banco manda a linha alterada (a mesma que a tela receberia) por Broadcast, que
+-- não refaz essa checagem a cada mensagem. É só o aviso rápido: a tela continua se recuperando sozinha (reconexão, busca do que
+-- faltou e conferência a cada 15 s), então um aviso perdido nunca deixa mensagem sem aparecer.
+--   * Mensagens antigas (importação de histórico) não geram aviso: só as dos últimos 10 minutos (atualizações, do último dia).
+--   * Falha ao avisar nunca atrapalha a gravação da mensagem.
+
+create or replace function public.private_broadcast()
+returns trigger
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_row jsonb := case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end;
+  v_company uuid := nullif(v_row->>'company_id', '')::uuid;
+begin
+  if v_company is null then
+    return null;
+  end if;
+  if tg_table_name = 'private_messages' then
+    if tg_op = 'INSERT' and (v_row->>'sent_at')::timestamptz < now() - interval '10 minutes' then return null; end if;
+    if tg_op = 'UPDATE' and (v_row->>'sent_at')::timestamptz < now() - interval '1 day' then return null; end if;
+  end if;
+  begin
+    perform realtime.send(jsonb_build_object('table', tg_table_name, 'op', tg_op, 'row', v_row), 'chg', 'private:' || v_company::text, true);
+  exception when others then
+    null; -- o aviso é só um acelerador
+  end;
+  return null;
+end;
+$$;
+revoke all on function public.private_broadcast() from public, anon, authenticated;
+
+do $$
+declare
+  t text;
+begin
+  if to_regprocedure('realtime.send(jsonb,text,text,boolean)') is null then
+    raise notice 'realtime.send não existe neste projeto: o aviso por Broadcast fica desligado (a tela segue funcionando).';
+    return;
+  end if;
+  foreach t in array array['private_messages', 'private_outgoing', 'private_chats', 'private_reactions'] loop
+    execute format('drop trigger if exists %I on public.%I', t || '_broadcast', t);
+    execute format('create trigger %I after insert or update or delete on public.%I for each row execute function public.private_broadcast()', t || '_broadcast', t);
+  end loop;
+end $$;
+
+-- quem pode ouvir o canal: usuários com as conversas privadas liberadas, só o da própria empresa
+do $$
+begin
+  if to_regclass('realtime.messages') is null then
+    return;
+  end if;
+  execute 'drop policy if exists private_broadcast_read on realtime.messages';
+  execute $p$
+    create policy private_broadcast_read on realtime.messages for select to authenticated
+    using (
+      realtime.messages.extension = 'broadcast'
+      and (select public.can_use_private_chats())
+      and (select realtime.topic()) = 'private:' || (select public.current_company_id())::text
+    )
+  $p$;
+end $$;
+$mig0205$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -27543,6 +27613,7 @@ from (values
   (193, 'Trava de mensagem privada repetida (0202)', exists (select 1 from pg_proc where proname = 'send_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%p_allow_duplicate%')),
   (194, 'Medição do atraso no envio (0203)', to_regprocedure('public.private_send_timing_stats(integer)') is not null),
   (195, 'Registro das quedas do tempo real (0204)', to_regprocedure('public.realtime_client_log_stats(integer)') is not null),
-  (196, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (196, 'Aviso das conversas privadas por Broadcast (0205)', to_regprocedure('public.private_broadcast()') is not null),
+  (197, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

@@ -103,6 +103,7 @@ export default async function PrivatePage({ searchParams }: { searchParams: Prom
             tags={(tagRows ?? []) as CustomerTag[]}
             viewer={{
               me: profile.id,
+              companyId: profile.company_id,
               seesAll: Boolean(seesAll),
               seesTeam: Boolean(seesTeamError ? seesAll : seesTeam),
               agents: (agents ?? []) as ChatAgent[],
