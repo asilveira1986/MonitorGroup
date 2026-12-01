@@ -1,16 +1,17 @@
 'use client';
 
-import { Check, CheckCheck, Clock, Forward, Headset, Loader2, Lock, MessageCircle, MessageSquareReply, Reply, Search, UserCheck, UserRound } from 'lucide-react';
+import { AlertCircle, Check, CheckCheck, Clock, Forward, Headset, Loader2, Lock, MessageCircle, MessageSquareReply, Reply, RotateCcw, Search, UserCheck, UserRound } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { toast } from 'sonner';
-import { markMediaSeen, markSenderAsTeam } from '../../actions';
+import { markMediaSeen, markSenderAsTeam, resendGroupMessage } from '../../actions';
 import { Badge, EmptyState } from '@/components/ui';
 import { cn, formatDateTime, formatDuration, formatPhone, formatTime } from '@/lib/format';
 import { createClient } from '@/lib/supabase/client';
 import { ChatSearch, type SearchHit } from '@/components/chat-search';
 import type { Message, OutgoingMessage } from '@/lib/types';
 import { mergeQueue } from '@/lib/group-queue';
+import { keepNewerMessage } from '@/lib/keep-newer-message';
 import { Composer, OutgoingBubble, type ReplyConfig } from './composer';
 import Link from 'next/link';
 import { ClipboardList } from 'lucide-react';
@@ -87,7 +88,20 @@ type Receipt = { message_id: string; user_jid: string; delivered_at: string | nu
  * Tiques do WhatsApp numa mensagem do número conectado: ✓ enviada, ✓✓ entregue a todos,
  * ✓✓ azul lida por todos. Ao passar o mouse: quantos receberam e leram, e quem leu.
  */
-function Ticks({ status, receipts, recipients, nameOf }: { status: number | null | undefined; receipts: Receipt[]; recipients: number; nameOf: (jid: string) => string }) {
+function Ticks({ status, receipts, recipients, nameOf, onResend }: { status: number | null | undefined; receipts: Receipt[]; recipients: number; nameOf: (jid: string) => string; onResend?: () => void }) {
+  // 0 = o WhatsApp recusou a mensagem (e o reenvio automático não resolveu): o grupo não recebeu
+  if (status === 0) {
+    return (
+      <span className="inline-flex items-center gap-1 text-[9px] font-semibold text-critical-ink" title="O WhatsApp recusou esta mensagem e ela não chegou ao grupo. Envie de novo.">
+        <AlertCircle className="h-3.5 w-3.5" aria-hidden /> Não entregue
+        {onResend && (
+          <button type="button" onClick={onResend} className="inline-flex items-center gap-0.5 rounded-md border border-critical/40 bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-critical-ink hover:bg-critical/10">
+            <RotateCcw className="h-3 w-3" aria-hidden /> Reenviar
+          </button>
+        )}
+      </span>
+    );
+  }
   const read = receipts.filter((r) => r.read_at);
   const delivered = receipts.filter((r) => r.delivered_at || r.read_at);
   const total = Math.max(1, recipients);
@@ -277,6 +291,12 @@ export function Conversation({
     },
     [groupId, upsertOut, dropOut],
   );
+  const localOutRef = useRef(localOut);
+  const doneOutRef = useRef(doneOut);
+  useEffect(() => {
+    localOutRef.current = localOut;
+    doneOutRef.current = doneOut;
+  });
   const outTrack = useMemo(() => ({ upsert: upsertOut, drop: dropOut, watch: watchOut }), [upsertOut, dropOut, watchOut]);
   const router = useRouter();
   const [, startAction] = useTransition();
@@ -368,6 +388,64 @@ export function Conversation({
     return map;
   }, [reactions]);
 
+  // os mesmos tratamentos servem para o aviso por postgres_changes (lento com muita gente) e para o Broadcast (0211, rápido); um
+  // aviso velho nunca desfaz o que já se sabe (tique mais avançado, apagada, editada)
+  const applyArrived = (m: Message) => setArrived((prev) => new Map(prev).set(m.id, keepNewerMessage(prev.get(m.id), m)));
+  const applyPatch = (m: Message) => {
+    if (m?.id) setPatches((prev) => new Map(prev).set(m.id, keepNewerMessage(prev.get(m.id), m)));
+  };
+  // "Reenviar": a mensagem que o WhatsApp recusou, ou o envio que nunca voltou do WhatsApp (0211). O novo envio entra na fila e é
+  // acompanhado; o antigo some (a mensagem fica escondida, o envio sai da fila)
+  const followNewOut = async (id: string | undefined) => {
+    if (!id) return;
+    const { data } = await createClient().from('outgoing_messages').select('*').eq('id', id).maybeSingle();
+    if (data) upsertOut(data as OutgoingMessage);
+    void watchOut(id);
+  };
+  const resendMessage = (m: Message) =>
+    startAction(async () => {
+      const res = await resendGroupMessage({ messageId: m.id });
+      if (!res.ok) return void toast.error(res.error);
+      applyPatch({ ...m, hidden_at: new Date().toISOString() });
+      toast.success('Mensagem reenviada');
+      await followNewOut(res.id);
+    });
+  const resendOutgoing = (outId: string) =>
+    startAction(async () => {
+      const res = await resendGroupMessage({ outgoingId: outId });
+      if (!res.ok) return void toast.error(res.error);
+      dropOut(outId);
+      setDoneOut((prev) => new Set(prev).add(outId));
+      toast.success('Mensagem reenviada');
+      await followNewOut(res.id);
+    });
+  // hora de referência (a cada minuto) para saber há quanto tempo um envio está sem confirmação
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  // aviso rápido (0211): o banco manda a linha alterada pelo Broadcast do grupo; o worker avisa o ✓ do envio antes de gravar
+  useRealtime(
+    `group:${groupId}`,
+    (channel) =>
+      channel.on('broadcast', { event: 'chg' }, ({ payload }) => {
+        const p = payload as { table?: string; op?: string; row?: Record<string, unknown> };
+        if (!p?.row || p.row.group_id !== groupId) return;
+        if (p.table === 'messages') {
+          if (p.op === 'INSERT') applyArrived(p.row as unknown as Message);
+          else if (p.op === 'UPDATE') applyPatch(p.row as unknown as Message);
+        } else if (p.table === 'outgoing_messages' && p.op !== 'DELETE') {
+          const row = p.row as unknown as OutgoingMessage;
+          if (doneOutRef.current.has(row.id)) return;
+          // junta com o que a tela já sabe do envio; um aviso atrasado ("pendente") não desfaz o "enviada"
+          const known = localOutRef.current.get(row.id);
+          if (known?.status === 'sent' && row.status !== 'sent') return;
+          if (known) upsertOut({ ...known, ...row });
+        }
+      }),
+    { private: true, optional: true },
+  );
   useRealtime(`conversation-${groupId}`, (channel) =>
     channel
       .on(
@@ -375,15 +453,14 @@ export function Conversation({
         { event: 'INSERT', schema: 'public', table: 'messages', filter: `group_id=eq.${groupId}` },
         (payload) => {
           const m = payload.new as Message;
-          if (m?.id) setArrived((prev) => new Map(prev).set(m.id, m));
+          if (m?.id) applyArrived(m);
         },
       )
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'messages', filter: `group_id=eq.${groupId}` },
         (payload) => {
-          const m = payload.new as Message;
-          setPatches((prev) => new Map(prev).set(m.id, m));
+          applyPatch(payload.new as Message);
         },
       )
       .on(
@@ -841,6 +918,7 @@ export function Conversation({
                         receipts={receiptsOf.get(m.id) ?? []}
                         recipients={participantsCount - 1}
                         nameOf={receiptName}
+                        onResend={() => resendMessage(m)}
                       />
                     )}
                   </div>
@@ -859,7 +937,7 @@ export function Conversation({
         })}
 
         {queued.map((o) => (
-          <OutgoingBubble key={o.id} item={o} onRetried={(row) => { upsertOut({ ...row, status: 'pending', error: null }); void watchOut(row.id); }} onDiscarded={dropOut} quoted={o.quoted_message_id ? byId.get(o.quoted_message_id) : undefined} renderText={(t) => withMentions(t, mentionName)} />
+          <OutgoingBubble key={o.id} item={o} onRetried={(row) => { upsertOut({ ...row, status: 'pending', error: null }); void watchOut(row.id); }} onDiscarded={dropOut} onResend={resendOutgoing} now={nowTick} quoted={o.quoted_message_id ? byId.get(o.quoted_message_id) : undefined} renderText={(t) => withMentions(t, mentionName)} />
         ))}
       </div>
     </div>

@@ -1,4 +1,4 @@
--- Registro das quedas do tempo real (0204): corrige o tempo fora do ar das quedas sem tempo informado.
+-- (0212) Registro das quedas do tempo real (0204): corrige o tempo fora do ar das quedas sem tempo informado.
 -- O least() do Postgres ignora NULL, então "sem tempo" virava o teto (86400000 ms = 24 h) e o quadro mostrava "86400 s".
 -- Agora sem tempo fica em branco, e as linhas já gravadas com o teto nesses tipos de evento voltam a ficar em branco
 -- (só "voltou sozinho" e "voltou à aba" trazem tempo de verdade).

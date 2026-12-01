@@ -203,7 +203,9 @@ export async function sendGroupMessage(
   media: GroupAudio | GroupFile | null = null,
   /** pessoas marcadas com @ (identificadores do WhatsApp), 0147 */
   mentions: string[] = [],
-): Promise<Result & { row?: OutgoingMessage | null }> {
+  /** a pessoa confirmou que quer repetir a mesma mensagem (a trava do banco libera) */
+  allowDuplicate = false,
+): Promise<Result & { row?: OutgoingMessage | null; duplicate?: boolean }> {
   await requireProfile();
   const supabase = await createClient();
   const { data, error } = await supabase.rpc('send_group_message', {
@@ -216,8 +218,10 @@ export async function sendGroupMessage(
     ...(media ? { p_media: media } : {}),
     // pessoas marcadas (0147); sem ninguém marcado, o banco antigo segue aceitando o envio
     ...(mentions.length ? { p_mentions: mentions } : {}),
+    // só vai quando é preciso: antes do script 0211 a função não conhece este parâmetro
+    ...(allowDuplicate ? { p_allow_duplicate: true } : {}),
   });
-  if (error) return fail(error);
+  if (error) return { ...fail(error), duplicate: /acabou de enviar esta mesma mensagem/.test(error.message) };
   // a linha criada na fila: a tela a mostra na hora e acompanha até sair (sem recarregar a página)
   return { ok: true, row: (data as OutgoingMessage | null) ?? null };
 }
@@ -261,6 +265,21 @@ export async function prepareGroupUpload(
   const { data, error } = await createAdminClient().storage.from('media').createSignedUploadUrl(path);
   if (error || !data) return { ok: false, error: error?.message ?? 'Não foi possível preparar o envio do arquivo.' };
   return { ok: true, data: { path, token: data.token } };
+}
+
+/**
+ * "Reenviar" (0211): a mensagem do grupo que o WhatsApp recusou (messageId) ou o envio que nunca voltou do WhatsApp (outgoingId).
+ * Devolve o id do novo envio, que a tela passa a acompanhar.
+ */
+export async function resendGroupMessage(target: { messageId?: string; outgoingId?: string }): Promise<Result & { id?: string }> {
+  await requireProfile();
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc('resend_group_message', {
+    p_message_id: target.messageId ?? null,
+    p_outgoing_id: target.outgoingId ?? null,
+  });
+  if (error) return fail(error);
+  return { ok: true, id: (data as string | null) ?? undefined };
 }
 
 export async function retryGroupMessage(id: string): Promise<Result> {

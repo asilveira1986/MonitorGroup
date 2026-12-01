@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { earlyPayload, sendEarly } from './early-broadcast.js';
+import { earlyPayload, groupEarlyPayload, sendBroadcast, sendEarly } from './early-broadcast.js';
 
 const input = { outgoingId: 'o1', chatId: 'c1', companyId: 'co1', waMessageId: 'WA1', body: 'Bom dia', senderName: 'Ana', sentAt: '2026-12-01T12:00:00.000Z' };
 
@@ -27,4 +27,17 @@ test('envio: chama a API de Broadcast no canal privado da empresa; nunca lança'
   // falha de rede ou resposta de erro: só devolve false
   assert.equal(await sendEarly({ supabaseUrl: 'https://x', serviceKey: 'K' }, input, async () => { throw new Error('rede'); }), false);
   assert.equal(await sendEarly({ supabaseUrl: 'https://x', serviceKey: 'K' }, input, async () => ({ ok: false })), false);
+});
+
+test('grupo: aviso antecipado muda a fila para "enviada"; envio genérico vai ao canal privado do grupo', async () => {
+  const p = groupEarlyPayload({ outgoingId: 'o1', groupId: 'g1', waMessageId: 'WA1', sentAt: '2026-12-01T12:00:00Z' });
+  assert.deepEqual([p.table, p.op, p.row.id, p.row.status, p.row.wa_message_id, p.row.group_id], ['outgoing_messages', 'EARLY', 'o1', 'sent', 'WA1', 'g1']);
+  let body: { messages: { topic: string; private: boolean }[] } | null = null;
+  const ok = await sendBroadcast({ supabaseUrl: 'https://x.supabase.co', serviceKey: 'K' }, 'group:g1', p, async (_url, init) => {
+    body = JSON.parse(init.body);
+    return { ok: true };
+  });
+  assert.equal(ok, true);
+  assert.deepEqual([body!.messages[0].topic, body!.messages[0].private], ['group:g1', true]);
+  assert.equal(await sendBroadcast({ supabaseUrl: 'https://x', serviceKey: 'K' }, 't', p, async () => { throw new Error('rede'); }), false);
 });

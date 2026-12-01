@@ -34,7 +34,7 @@ import { contactCardsOf, extractContent, forwardedAsVoice, withMentions as withM
 import { processDemandSignals } from './demands.js';
 import { contactName, isPrivateJid, privateEnabled, saveContacts } from './private.js';
 import { selfReadIds } from './receipts.js';
-import { ackErrorCode, ERROR_STATUS, privateFailureAlert, retryDelayMs, shouldRetrySend } from './delivery.js';
+import { ackErrorCode, ERROR_STATUS, groupFailureAlert, privateFailureAlert, retryDelayMs, shouldRetrySend } from './delivery.js';
 import { JidCache, needsRedelivery, REDELIVER_DAYS, resolveDestination } from './jid-resolve.js';
 import { ALL_STAGES, DelayStats, realtimeRetryMs, SerialRunner, STAGE_OF_TABLE, STALE_PENDING_MS, WantedStages, type OutboxStage } from './outbox-fast.js';
 import { audioContent } from './audio.js';
@@ -42,7 +42,7 @@ import { chooseProfile, isPaired, type MonitorCreds } from './connection-profile
 import { runHistoryRecovery, type Cursor, type Page, type RecoveryResult } from './history-recovery.js';
 import { isInformational } from './informational.js';
 import { opensPendingPrivate } from './private-pending.js';
-import { sendEarly } from './early-broadcast.js';
+import { groupEarlyPayload, sendBroadcast, sendEarly } from './early-broadcast.js';
 import { env } from './env.js';
 import { FOLLOWUP_RULES } from './followup-rules.js';
 import { addressedName, buildNameResolver, buildResolver, classifyFollowup, markAddressedElsewhere, mentionKeys, personKey, type FollowupMessage } from './followup.js';
@@ -1068,30 +1068,39 @@ export class WhatsAppManager {
       // registrado antes do envio: a mensagem volta pelo messages.upsert com o nome de quem respondeu
       session.outbox.set(waId, row.sender_name);
       if (row.closes_conversation) session.closingOutbox.add(waId);
-      if (row.message_type === 'contact') {
-        // contato enviado pelo painel (0182): o cartão (vCard) vem pronto em text_to_send
-        const name = (row.media_name || row.text_to_send.match(/^FN:(.*)$/m)?.[1] || 'Contato').trim();
-        await session.sock.sendMessage(
-          group.jid,
-          { contacts: { displayName: name, contacts: [{ displayName: name, vcard: row.text_to_send }] } } as AnyMessageContent,
-          { messageId: waId, quoted },
-        );
-      } else if (row.media_path) {
-        // áudio gravado no painel (0074) ou arquivo encaminhado (0105): está no Storage
-        const file = await db.storage.from('media').download(row.media_path);
-        if (file.error || !file.data) throw new Error('Arquivo não encontrado no Storage.');
-        const content = await mediaContent(row.message_type ?? 'audio', Buffer.from(await file.data.arrayBuffer()), row.media_mime ?? 'audio/ogg', {
-          caption: row.text_to_send || undefined,
-          fileName: row.media_name,
-          voice: row.voice || forwardedAsVoice(row.forwarded, row.media_mime),
-        });
-        await session.sock.sendMessage(group.jid, withMentionList({ ...content, ...(contextInfo ? { contextInfo } : {}) }, row.mentions) as AnyMessageContent, { messageId: waId, quoted });
-      } else {
-        await session.sock.sendMessage(group.jid, withMentionList({ text: row.text_to_send, ...(contextInfo ? { contextInfo } : {}) }, row.mentions), { messageId: waId, quoted });
-      }
+      // o envio como função: se o WhatsApp recusar a mensagem depois (aviso de erro), o worker reenvia com o mesmo id (guarda por 10 minutos)
+      const resend = async () => {
+        if (row.message_type === 'contact') {
+          // contato enviado pelo painel (0182): o cartão (vCard) vem pronto em text_to_send
+          const name = (row.media_name || row.text_to_send.match(/^FN:(.*)$/m)?.[1] || 'Contato').trim();
+          await session.sock.sendMessage(
+            group.jid,
+            { contacts: { displayName: name, contacts: [{ displayName: name, vcard: row.text_to_send }] } } as AnyMessageContent,
+            { messageId: waId, quoted },
+          );
+        } else if (row.media_path) {
+          // áudio gravado no painel (0074) ou arquivo encaminhado (0105): está no Storage
+          const file = await db.storage.from('media').download(row.media_path);
+          if (file.error || !file.data) throw new Error('Arquivo não encontrado no Storage.');
+          const content = await mediaContent(row.message_type ?? 'audio', Buffer.from(await file.data.arrayBuffer()), row.media_mime ?? 'audio/ogg', {
+            caption: row.text_to_send || undefined,
+            fileName: row.media_name,
+            voice: row.voice || forwardedAsVoice(row.forwarded, row.media_mime),
+          });
+          await session.sock.sendMessage(group.jid, withMentionList({ ...content, ...(contextInfo ? { contextInfo } : {}) }, row.mentions) as AnyMessageContent, { messageId: waId, quoted });
+        } else {
+          await session.sock.sendMessage(group.jid, withMentionList({ text: row.text_to_send, ...(contextInfo ? { contextInfo } : {}) }, row.mentions), { messageId: waId, quoted });
+        }
+      };
+      await resend();
+      this.resendable.set(waId, { resend, attempts: 0 });
+      setTimeout(() => this.resendable.delete(waId), 10 * 60_000);
+      const sentNow = new Date().toISOString();
+      // avisa a tela já (✓ na hora), sem esperar gravar no banco (canal privado do grupo, 0211): a fila da conversa mostra "Enviada"
+      void sendBroadcast({ supabaseUrl: env.supabaseUrl, serviceKey: env.supabaseServiceRoleKey }, `group:${row.group_id}`, groupEarlyPayload({ outgoingId: row.id, groupId: row.group_id, waMessageId: waId, sentAt: sentNow }));
       await db
         .from('outgoing_messages')
-        .update({ status: 'sent', wa_message_id: waId, sent_at: new Date().toISOString(), error: null })
+        .update({ status: 'sent', wa_message_id: waId, sent_at: sentNow, error: null })
         .eq('id', row.id);
       setTimeout(() => {
         session.outbox.delete(waId);
@@ -1418,9 +1427,12 @@ export class WhatsAppManager {
           continue;
         }
         if (!isJidGroup(key.remoteJid)) continue;
-        void this.saveWaStatus(session, key.remoteJid, key.id, update.status).catch((err) =>
-          log.warn({ err }, 'falha ao gravar o status da mensagem'),
-        );
+        // recusa do WhatsApp (status 0): reenvia ou marca como não entregue e avisa quem escreveu; os demais avisos viram tique
+        const handledGroup =
+          update.status === ERROR_STATUS
+            ? this.handleGroupSendError(session, key.remoteJid, key.id, ackErrorCode(update))
+            : this.saveWaStatus(session, key.remoteJid, key.id, update.status);
+        void handledGroup.catch((err) => log.warn({ err }, 'falha ao gravar o status da mensagem'));
       }
     });
     // ... e quem recebeu / leu, pessoa a pessoa
@@ -2766,6 +2778,63 @@ export class WhatsAppManager {
       const { data: exists } = await db.from('private_messages').select('id').eq('company_id', session.companyId).eq('wa_message_id', waId).maybeSingle();
       if (exists) return;
     }
+  }
+
+  /**
+   * O WhatsApp aceitou a mensagem do grupo e depois a recusou (aviso com código de erro). Mesma regra das privadas: reenvia com o
+   * MESMO id, até duas vezes (menos nas recusas em que não adianta); se não der, marca a mensagem como não entregue (status 0) e avisa
+   * em tela quem escreveu (0194).
+   */
+  private async handleGroupSendError(session: Session, groupJid: string, waId: string, code: string | null) {
+    const log = logger.child({ instanceId: session.instanceId, waId, code });
+    const entry = this.resendable.get(waId);
+    if (entry && shouldRetrySend(code, entry.attempts)) {
+      entry.attempts += 1;
+      log.warn({ tentativa: entry.attempts }, 'o WhatsApp recusou a mensagem do grupo: reenviando com o mesmo id');
+      await new Promise((r) => setTimeout(r, retryDelayMs(entry.attempts)));
+      try {
+        await entry.resend();
+        return; // se for recusada de novo, volta aqui; se for aceita, o tique chega pelos avisos normais
+      } catch (err) {
+        log.warn({ err }, 'falha ao reenviar a mensagem do grupo');
+      }
+    }
+    log.warn('mensagem do grupo não entregue: recusada pelo WhatsApp');
+    await this.saveWaStatus(session, groupJid, waId, ERROR_STATUS);
+    await this.alertGroupSendFailed(session, groupJid, waId, code, entry?.attempts ?? 0).catch((err) => log.warn({ err }, 'falha ao criar o alerta de mensagem não entregue'));
+  }
+
+  /** Alerta em tela para quem escreveu a mensagem do grupo que não foi entregue depois dos reenvios (um só por mensagem). */
+  private async alertGroupSendFailed(session: Session, groupJid: string, waId: string, code: string | null, retries: number) {
+    if (this.failureAlerted.has(waId)) return;
+    this.failureAlerted.add(waId);
+    setTimeout(() => this.failureAlerted.delete(waId), 60 * 60_000);
+    const group = await this.getGroup(session, groupJid);
+    const [{ data: msg }, { data: out }] = await Promise.all([
+      db.from('messages').select('body, message_type').eq('group_id', group.id).eq('wa_message_id', waId).maybeSingle(),
+      db.from('outgoing_messages').select('created_by').eq('group_id', group.id).eq('wa_message_id', waId).maybeSingle(),
+    ]);
+    const alert = groupFailureAlert({
+      groupName: (group as { name?: string | null }).name ?? null,
+      body: (msg?.body as string | null) ?? null,
+      messageType: (msg?.message_type as string | null) ?? 'text',
+      code,
+      retries,
+      sender: (out?.created_by as string | null) ?? null,
+    });
+    // sem saber quem escreveu, não cria alerta que ninguém veria (alerta com lista vazia não aparece para ninguém)
+    if (!alert.userIds.length) return;
+    const { error } = await db.from('alerts').insert({
+      type: 'message_failed',
+      severity: 'critical',
+      group_id: group.id,
+      instance_id: session.instanceId,
+      user_ids: alert.userIds,
+      title: alert.title,
+      description: alert.description,
+    });
+    if (error) throw new Error(error.message);
+    logger.info({ waId, grupo: group.id }, 'alerta de mensagem do grupo não entregue criado');
   }
 
   /**

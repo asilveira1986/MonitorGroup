@@ -122,7 +122,8 @@ begin
   (35, 'Mensagens rápidas (0042)', to_regclass('public.quick_replies') is not null),
   (36, 'Fechamento da conversa (0043)', (to_regprocedure('public.send_group_message(uuid,text,uuid,boolean)') is not null
        or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb)') is not null
-       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[])') is not null)
+       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[])') is not null
+       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[],boolean)') is not null)
       and exists (select 1 from information_schema.columns
                   where table_schema = 'public' and table_name = 'groups' and column_name = 'closed_at')),
   (37, 'Fotos de perfil (0044)', to_regclass('public.contact_avatars') is not null),
@@ -169,7 +170,8 @@ begin
   (63, 'Sincronizar contatos (0072)', to_regprocedure('public.request_contacts_sync()') is not null),
   (64, 'Contatos com o nome salvo (0073)', to_regprocedure('public.save_wa_contacts(uuid,jsonb)') is not null),
   (65, 'Enviar áudio (0074)', to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb)') is not null
-       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[])') is not null),
+       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[])') is not null
+       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[],boolean)') is not null),
   (66, 'Nome salvo pelo número (0075)', to_regprocedure('public.phone_key(text)') is not null),
   (67, 'Verificação completa cliente × equipe (0076)', to_regclass('public.group_participants_lid_idx') is not null),
   (68, 'Número do LID pela sessão (0077)', to_regprocedure('public.lid_phone(uuid,text)') is not null),
@@ -325,9 +327,10 @@ begin
   (198, 'Revisão e aprendizado do sem resposta (0207)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%no_reply%')),
   (199, 'Marcar como respondida definitivo (0208)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%sustentam o%')),
   (200, 'Correção do registro da revisão (0209)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%v_company%')),
-  (201, 'Registro das quedas sem tempo em branco (0210)', exists (select 1 from pg_proc where proname = 'log_realtime_event' and pronamespace = 'public'::regnamespace and prosrc like '%p_down_ms is null%')),
   (201, 'Análise da conversa por IA (0210)', to_regprocedure('public.conversation_ai_summary(integer)') is not null),
-  (202, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (202, 'Registro das quedas sem tempo em branco (0212)', exists (select 1 from pg_proc where proname = 'log_realtime_event' and pronamespace = 'public'::regnamespace and prosrc like '%p_down_ms is null%')),
+  (203, 'Envio no grupo como no privado: fase 2 (0211)', to_regprocedure('public.resend_group_message(uuid,uuid)') is not null),
+  (204, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -336,7 +339,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0210', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -11315,9 +11318,417 @@ grant execute on function public.mark_group_answered(uuid) to authenticated;
 $mig0209$);
 commit;
 
--- >>>>>>>>>>>>>>>>>>>> 0210_realtime_log_null_fix.sql <<<<<<<<<<<<<<<<<<<<
+-- >>>>>>>>>>>>>>>>>>>> 0210_conversation_ai.sql <<<<<<<<<<<<<<<<<<<<
 select public._apply_migration('0210', $mig0210$
--- Registro das quedas do tempo real (0204): corrige o tempo fora do ar das quedas sem tempo informado.
+-- =====================================================================
+-- Análise da conversa por IA (Claude Haiku): decide se o grupo está aguardando resposta (da empresa ou do cliente) ou
+-- se o assunto está encerrado. DESLIGADA por padrão.
+--
+--  * app_settings.conversation_ai_enabled: com a IA ligada (e a chave ANTHROPIC_API_KEY no worker), a análise SUBSTITUI a
+--    pendência por regras ("Pendente empresa" / "Pendente cliente", colunas groups.followup_*). Desligada, ou quando a IA
+--    não tem certeza, falha ou o limite do mês acaba, vale a pendência por regras de sempre.
+--  * app_settings.conversation_ai_monthly_limit: teto de análises por mês e por empresa (0 = sem limite).
+--  * conversation_analyses: a última análise de cada grupo, com o que as regras diziam na hora (para medir a concordância
+--    e revisar as divergências antes de confiar na IA) e o texto-chave que evita analisar de novo a mesma conversa.
+--  * conversation_ai_usage: chamadas e tokens por empresa e mês (custo).
+--  * conversation_ai_summary / conversation_ai_divergences: os números e a lista de divergências, para administradores.
+--  * reanalyze_group_followup: "Reanalisar" na conversa: o worker analisa de novo em poucos minutos.
+-- =====================================================================
+
+alter table public.app_settings
+  add column if not exists conversation_ai_enabled boolean not null default false,
+  add column if not exists conversation_ai_monthly_limit integer not null default 30000 check (conversation_ai_monthly_limit >= 0);
+
+-- ---------------------------------------------------------------------
+-- Última análise de cada grupo
+-- ---------------------------------------------------------------------
+create table if not exists public.conversation_analyses (
+  group_id      uuid primary key references public.groups(id) on delete cascade,
+  company_id    uuid not null references public.companies(id) on delete cascade,
+  -- última mensagem analisada (mais as reações da equipe): igual ao que está na conversa = não analisa de novo
+  cache_key     text,
+  -- resposta da IA: situacao, aguardando_de, resumo, motivo, mensagem_ref, confianca
+  result        jsonb,
+  -- 'company' | 'client' | 'resolved' (a situação da IA, no mesmo vocabulário das regras); null = IA em dúvida ou com erro
+  ai_status     text check (ai_status in ('company', 'client', 'resolved')),
+  -- o que a pendência por regras dizia na mesma hora ('resolved' = sem pendência)
+  rules_status  text check (rules_status in ('company', 'client', 'resolved')),
+  -- true = a IA valeu no lugar das regras; false = ficou a regra (dúvida, erro, limite)
+  used          boolean not null default false,
+  -- true = IA e regras disseram o mesmo
+  agreed        boolean,
+  model         text,
+  input_tokens  integer,
+  output_tokens integer,
+  error         text,
+  analyzed_at   timestamptz not null default now()
+);
+create index if not exists conversation_analyses_company_idx on public.conversation_analyses (company_id, analyzed_at desc);
+alter table public.conversation_analyses enable row level security;
+drop policy if exists conversation_analyses_read on public.conversation_analyses;
+create policy conversation_analyses_read on public.conversation_analyses for select
+  using (company_id = (select public.current_company_id()) and (select public.is_admin()));
+
+-- ---------------------------------------------------------------------
+-- Consumo por empresa e mês
+-- ---------------------------------------------------------------------
+create table if not exists public.conversation_ai_usage (
+  company_id    uuid not null references public.companies(id) on delete cascade,
+  month         date not null,
+  calls         integer not null default 0,
+  input_tokens  bigint not null default 0,
+  output_tokens bigint not null default 0,
+  primary key (company_id, month)
+);
+alter table public.conversation_ai_usage enable row level security;
+drop policy if exists conversation_ai_usage_read on public.conversation_ai_usage;
+create policy conversation_ai_usage_read on public.conversation_ai_usage for select
+  using (company_id = (select public.current_company_id()) and (select public.is_admin()));
+
+-- só o worker (chave de serviço) soma o consumo
+create or replace function public.conversation_ai_usage_add(p_company uuid, p_input integer, p_output integer)
+returns void language sql security definer set search_path = public as $$
+  insert into public.conversation_ai_usage (company_id, month, calls, input_tokens, output_tokens)
+  values (p_company, date_trunc('month', now())::date, 1, greatest(coalesce(p_input, 0), 0), greatest(coalesce(p_output, 0), 0))
+  on conflict (company_id, month) do update
+    set calls = public.conversation_ai_usage.calls + 1,
+        input_tokens = public.conversation_ai_usage.input_tokens + excluded.input_tokens,
+        output_tokens = public.conversation_ai_usage.output_tokens + excluded.output_tokens
+$$;
+revoke all on function public.conversation_ai_usage_add(uuid, integer, integer) from public, anon, authenticated;
+grant execute on function public.conversation_ai_usage_add(uuid, integer, integer) to service_role;
+
+-- ---------------------------------------------------------------------
+-- Números para a tela de Configurações (administradores)
+-- ---------------------------------------------------------------------
+create or replace function public.conversation_ai_summary(p_days integer default 14)
+returns jsonb language plpgsql stable security invoker set search_path = public as $$
+declare
+  v_company uuid := public.current_company_id();
+  v_from timestamptz := now() - make_interval(days => greatest(coalesce(p_days, 14), 1));
+  v_month date := date_trunc('month', now())::date;
+  v_result jsonb;
+begin
+  if not public.is_admin() then
+    raise exception 'Só administradores veem a análise por IA.' using errcode = '42501';
+  end if;
+  select jsonb_build_object(
+    'analyzed',  count(*) filter (where a.result is not null),
+    'used',      count(*) filter (where a.used),
+    'agreed',    count(*) filter (where a.used and a.agreed),
+    'diverged',  count(*) filter (where a.used and a.agreed is false),
+    'uncertain', count(*) filter (where a.result is not null and not a.used),
+    'errors',    count(*) filter (where a.error is not null)
+  ) into v_result
+  from public.conversation_analyses a
+  where a.company_id = v_company and a.analyzed_at >= v_from;
+  return v_result || coalesce(
+    (select jsonb_build_object('month_calls', u.calls, 'month_input_tokens', u.input_tokens, 'month_output_tokens', u.output_tokens)
+       from public.conversation_ai_usage u where u.company_id = v_company and u.month = v_month),
+    jsonb_build_object('month_calls', 0, 'month_input_tokens', 0, 'month_output_tokens', 0));
+end;
+$$;
+revoke all on function public.conversation_ai_summary(integer) from public, anon;
+grant execute on function public.conversation_ai_summary(integer) to authenticated;
+
+-- onde a IA e as regras discordaram (a IA valeu no lugar da regra): para conferir quem estava certo
+create or replace function public.conversation_ai_divergences(p_days integer default 14, p_limit integer default 50)
+returns table (
+  group_id uuid, group_name text, rules_status text, ai_status text,
+  summary text, reason text, confidence text, analyzed_at timestamptz
+) language plpgsql stable security invoker set search_path = public as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Só administradores veem a análise por IA.' using errcode = '42501';
+  end if;
+  return query
+  select a.group_id, g.name::text, a.rules_status, a.ai_status,
+         a.result->>'resumo', a.result->>'motivo', a.result->>'confianca', a.analyzed_at
+    from public.conversation_analyses a
+    join public.groups g on g.id = a.group_id
+   where a.company_id = public.current_company_id()
+     and a.used and a.agreed is false
+     and a.analyzed_at >= now() - make_interval(days => greatest(coalesce(p_days, 14), 1))
+   order by a.analyzed_at desc
+   limit least(greatest(coalesce(p_limit, 50), 1), 200);
+end;
+$$;
+revoke all on function public.conversation_ai_divergences(integer, integer) from public, anon;
+grant execute on function public.conversation_ai_divergences(integer, integer) to authenticated;
+
+-- ---------------------------------------------------------------------
+-- "Reanalisar": quem pode ver o grupo e escrever pede uma análise nova (o worker refaz em poucos minutos)
+-- ---------------------------------------------------------------------
+create or replace function public.reanalyze_group_followup(p_group_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.can_write() then
+    raise exception 'Seu perfil é somente para ver os painéis.' using errcode = '42501';
+  end if;
+  if not (p_group_id = any(public.visible_group_ids())) then
+    raise exception 'Grupo não encontrado.' using errcode = 'P0002';
+  end if;
+  update public.conversation_analyses set cache_key = null where group_id = p_group_id;
+  perform set_config('app.activity_skip', 'on', true);
+  update public.groups set followup_updated_at = null where id = p_group_id;
+  perform set_config('app.activity_skip', 'off', true);
+end;
+$$;
+revoke all on function public.reanalyze_group_followup(uuid) from public, anon;
+grant execute on function public.reanalyze_group_followup(uuid) to authenticated;
+
+notify pgrst, 'reload schema';
+$mig0210$);
+commit;
+
+-- >>>>>>>>>>>>>>>>>>>> 0211_group_send_phase2.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0211', $mig0211$
+-- Envio no grupo como no privado (fase 2).
+--
+--  * send_group_message: trava contra a mesma mensagem de texto da mesma pessoa em 8 segundos (p_allow_duplicate libera). A
+--    versão antiga (6 parâmetros) sai para não haver duas com o mesmo nome.
+--  * resend_group_message: "Reenviar" numa mensagem do grupo que o WhatsApp recusou (tique de erro, p_message_id) ou num envio que
+--    nunca voltou do WhatsApp (mais de 5 minutos na fila como enviado, p_outgoing_id): cria um novo envio igual (mesmo texto, arquivo,
+--    citação e assinatura) e esconde a mensagem antiga (ou tira o envio antigo da fila).
+--  * Aviso rápido por Broadcast (canal privado `group:<id do grupo>`): o banco manda a linha alterada de mensagens e da fila de envio
+--    para quem está com o grupo aberto, sem a checagem de permissão por usuário do postgres_changes. É só o aviso rápido: a tela
+--    segue se recuperando sozinha. Mensagens antigas (importação de histórico) não avisam; falha ao avisar nunca atrapalha a gravação.
+
+drop function if exists public.send_group_message(uuid, text, uuid, boolean, jsonb, text[]);
+
+create or replace function public.send_group_message(
+  p_group_id uuid, p_body text, p_quoted_message_id uuid default null, p_closes boolean default false, p_media jsonb default null,
+  p_mentions text[] default null, p_allow_duplicate boolean default false
+)
+returns public.outgoing_messages
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_settings public.app_settings%rowtype;
+  v_group    public.groups%rowtype;
+  v_name     text;
+  v_body     text := btrim(coalesce(p_body, ''));
+  v_path     text;
+  v_type     text := 'text';
+  v_row      public.outgoing_messages;
+  v_mentions text[] := coalesce(p_mentions, '{}');
+begin
+  if not public.is_active_user() then
+    raise exception 'not authorized' using errcode = '42501';
+  end if;
+  select * into v_settings from public.app_settings
+   where company_id = (select company_id from public.groups where id = p_group_id);
+  if not v_settings.reply_enabled then
+    raise exception 'Responder pelo sistema está desligado. Um administrador pode ativar em Configurações › Geral.';
+  end if;
+  if v_settings.reply_allowed = 'admin' and not public.is_admin() then
+    raise exception 'Só administradores podem responder pelo sistema.' using errcode = '42501';
+  end if;
+
+  select * into v_group from public.groups where id = p_group_id;
+  if not found then
+    raise exception 'Grupo não encontrado.';
+  end if;
+  if p_media is not null then
+    v_path := p_media->>'path';
+    v_type := coalesce(nullif(p_media->>'type', ''),
+                       case when coalesce(p_media->>'mime', '') like 'audio/%' then 'audio' else 'document' end);
+    if v_type not in ('image', 'video', 'audio', 'document', 'sticker') then
+      raise exception 'Tipo de arquivo inválido.';
+    end if;
+    -- o arquivo precisa estar na pasta deste grupo (figurinha: ou na biblioteca de figurinhas da empresa)
+    if v_path is null or not (v_path like v_group.company_id::text || '/' || v_group.id::text || '/%'
+                              or (v_type = 'sticker' and v_path like v_group.company_id::text || '/stickers/%')) then
+      raise exception 'Arquivo inválido.';
+    end if;
+    if v_type = 'sticker' then
+      if coalesce((p_media->>'size')::bigint, 0) > 1024 * 1024 then
+        raise exception 'A figurinha passa de 1 MB.';
+      end if;
+      v_body := '';
+    elsif v_type = 'audio' then
+      if coalesce((p_media->>'size')::bigint, 0) > 16 * 1024 * 1024 then
+        raise exception 'O áudio passa de 16 MB.';
+      end if;
+      v_body := '';
+    elsif coalesce((p_media->>'size')::bigint, 0) > 50 * 1024 * 1024 then
+      raise exception 'O arquivo passa de 50 MB.';
+    end if;
+  elsif v_body = '' then
+    raise exception 'Escreva a mensagem.';
+  end if;
+  if length(v_body) > 4000 then
+    raise exception 'A mensagem passa de 4000 caracteres.';
+  end if;
+  if cardinality(v_mentions) > 50 then
+    raise exception 'Marque no máximo 50 pessoas numa mensagem.';
+  end if;
+  if exists (select 1 from unnest(v_mentions) j where j !~ '^[0-9]{5,20}@(s\.whatsapp\.net|lid)$') then
+    raise exception 'Menção inválida.';
+  end if;
+  if v_group.removed_at is not null then
+    raise exception 'O número conectado não participa mais deste grupo.';
+  end if;
+  if not v_group.monitored then
+    raise exception 'Ative o monitoramento do grupo para responder por aqui.';
+  end if;
+  if p_quoted_message_id is not null
+     and not exists (select 1 from public.messages where id = p_quoted_message_id and group_id = p_group_id) then
+    raise exception 'Mensagem citada não pertence a este grupo.';
+  end if;
+
+  -- trava contra envio repetido: a mesma mensagem de texto, da mesma pessoa, no mesmo grupo, nos últimos 8 segundos (clique duplo,
+  -- duas abas, reenvio por achar que não foi). Quem quer repetir de propósito confirma na tela.
+  if not coalesce(p_allow_duplicate, false) and p_media is null and v_body <> '' and exists (
+       select 1 from public.outgoing_messages o
+        where o.group_id = p_group_id and o.created_by = auth.uid() and o.body = v_body
+          and coalesce(o.message_type, 'text') = 'text' and o.created_at > now() - interval '8 seconds') then
+    raise exception 'Você acabou de enviar esta mesma mensagem.' using errcode = 'P0001', hint = 'duplicate';
+  end if;
+
+  select coalesce(nullif(btrim(full_name), ''), split_part(email, '@', 1)) into v_name
+  from public.profiles where id = auth.uid();
+
+  insert into public.outgoing_messages
+    (group_id, instance_id, body, text_to_send, quoted_message_id, sender_name, created_by, closes_conversation,
+     message_type, media_path, media_mime, media_size, media_name, voice, mentions)
+  values
+    (p_group_id, v_group.instance_id, v_body,
+     case when v_type = 'audio' or (v_path is not null and v_body = '') then ''
+          when v_settings.reply_sign_name then '*' || v_name || ':*' || E'\n' || v_body
+          else v_body end,
+     p_quoted_message_id, v_name, auth.uid(), coalesce(p_closes, false),
+     v_type, v_path, p_media->>'mime', (p_media->>'size')::bigint, left(p_media->>'name', 200),
+     v_type = 'audio' and coalesce((p_media->>'voice')::boolean, false), v_mentions)
+  returning * into v_row;
+  return v_row;
+end;
+$$;
+revoke all on function public.send_group_message(uuid, text, uuid, boolean, jsonb, text[], boolean) from public, anon;
+grant execute on function public.send_group_message(uuid, text, uuid, boolean, jsonb, text[], boolean) to authenticated;
+
+create or replace function public.resend_group_message(p_message_id uuid default null, p_outgoing_id uuid default null)
+returns uuid
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_msg public.messages;
+  v_out public.outgoing_messages;
+  v_new uuid;
+  v_group uuid;
+begin
+  if not public.is_active_user() then
+    raise exception 'not authorized' using errcode = '42501';
+  end if;
+
+  if p_outgoing_id is not null then
+    -- envio que o worker diz ter feito, mas a mensagem nunca voltou do WhatsApp (mais de 5 minutos): vai de novo e o antigo sai da fila
+    select * into v_out from public.outgoing_messages o
+     where o.id = p_outgoing_id and o.status = 'sent' and o.sent_at < now() - interval '5 minutes'
+       and not exists (select 1 from public.messages m where m.group_id = o.group_id and m.wa_message_id = o.wa_message_id);
+    if not found then
+      raise exception 'Este envio não está sem confirmação.';
+    end if;
+  else
+    select * into v_msg from public.messages where id = p_message_id and from_me and hidden_at is null and deleted_at is null
+       and coalesce(wa_status, 0) < 2;
+    if not found then
+      raise exception 'Esta mensagem não está sem confirmação de entrega.';
+    end if;
+    if not (v_msg.group_id = any(public.visible_group_ids())) or not public.has_group_permission(v_msg.group_id, 'reply') then
+      raise exception 'Você não pode responder neste grupo.' using errcode = '42501';
+    end if;
+    select * into v_out from public.outgoing_messages
+     where group_id = v_msg.group_id and wa_message_id = v_msg.wa_message_id order by created_at desc limit 1;
+    if not found then
+      raise exception 'Esta mensagem foi enviada pelo celular; envie de novo por lá.';
+    end if;
+  end if;
+  v_group := v_out.group_id;
+  if not (v_group = any(public.visible_group_ids())) or not public.has_group_permission(v_group, 'reply') then
+    raise exception 'Você não pode responder neste grupo.' using errcode = '42501';
+  end if;
+
+  insert into public.outgoing_messages
+    (group_id, instance_id, body, text_to_send, quoted_message_id, sender_name, created_by, closes_conversation,
+     message_type, media_path, media_mime, media_size, media_name, voice, mentions, forwarded, quoted_private_message_id)
+  values
+    (v_out.group_id, v_out.instance_id, v_out.body, v_out.text_to_send, v_out.quoted_message_id, v_out.sender_name, auth.uid(), false,
+     v_out.message_type, v_out.media_path, v_out.media_mime, v_out.media_size, v_out.media_name, v_out.voice, v_out.mentions,
+     v_out.forwarded, v_out.quoted_private_message_id)
+  returning id into v_new;
+  if p_outgoing_id is not null then
+    delete from public.outgoing_messages where id = p_outgoing_id;
+  else
+    update public.messages set hidden_at = now() where id = v_msg.id;
+  end if;
+  return v_new;
+end;
+$$;
+revoke all on function public.resend_group_message(uuid, uuid) from public, anon;
+grant execute on function public.resend_group_message(uuid, uuid) to authenticated;
+
+-- aviso rápido por Broadcast
+create or replace function public.group_broadcast()
+returns trigger
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_row jsonb := case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end;
+  v_group text := v_row->>'group_id';
+begin
+  if v_group is null then
+    return null;
+  end if;
+  if tg_table_name = 'messages' then
+    if tg_op = 'INSERT' and (v_row->>'sent_at')::timestamptz < now() - interval '10 minutes' then return null; end if;
+    if tg_op = 'UPDATE' and (v_row->>'sent_at')::timestamptz < now() - interval '1 day' then return null; end if;
+  end if;
+  begin
+    perform realtime.send(jsonb_build_object('table', tg_table_name, 'op', tg_op, 'row', v_row), 'chg', 'group:' || v_group, true);
+  exception when others then
+    null; -- o aviso é só um acelerador
+  end;
+  return null;
+end;
+$$;
+revoke all on function public.group_broadcast() from public, anon, authenticated;
+
+do $$
+declare
+  t text;
+begin
+  if to_regprocedure('realtime.send(jsonb,text,text,boolean)') is null then
+    raise notice 'realtime.send não existe neste projeto: o aviso por Broadcast dos grupos fica desligado (a tela segue funcionando).';
+    return;
+  end if;
+  foreach t in array array['messages', 'outgoing_messages'] loop
+    execute format('drop trigger if exists %I on public.%I', t || '_group_broadcast', t);
+    execute format('create trigger %I after insert or update or delete on public.%I for each row execute function public.group_broadcast()', t || '_group_broadcast', t);
+  end loop;
+end $$;
+
+-- quem pode ouvir o canal de um grupo: quem vê esse grupo
+do $$
+begin
+  if to_regclass('realtime.messages') is null then
+    return;
+  end if;
+  execute 'drop policy if exists group_broadcast_read on realtime.messages';
+  execute $p$
+    create policy group_broadcast_read on realtime.messages for select to authenticated
+    using (
+      realtime.messages.extension = 'broadcast'
+      and (select realtime.topic()) in (select 'group:' || g::text from unnest((select public.visible_group_ids())) g)
+    )
+  $p$;
+end $$;
+$mig0211$);
+commit;
+
+-- >>>>>>>>>>>>>>>>>>>> 0212_realtime_log_null_fix.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0212', $mig0212$
+-- (0212) Registro das quedas do tempo real (0204): corrige o tempo fora do ar das quedas sem tempo informado.
 -- O least() do Postgres ignora NULL, então "sem tempo" virava o teto (86400000 ms = 24 h) e o quadro mostrava "86400 s".
 -- Agora sem tempo fica em branco, e as linhas já gravadas com o teto nesses tipos de evento voltam a ficar em branco
 -- (só "voltou sozinho" e "voltou à aba" trazem tempo de verdade).
@@ -11342,7 +11753,7 @@ grant execute on function public.log_realtime_event(text, text, text, integer) t
 
 update public.realtime_client_log set down_ms = null
  where down_ms = 86400000 and event in ('error', 'timeout', 'closed', 'stale', 'resync_online');
-$mig0210$);
+$mig0212$);
 commit;
 
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
@@ -11410,7 +11821,8 @@ from (values
   (35, 'Mensagens rápidas (0042)', to_regclass('public.quick_replies') is not null),
   (36, 'Fechamento da conversa (0043)', (to_regprocedure('public.send_group_message(uuid,text,uuid,boolean)') is not null
        or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb)') is not null
-       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[])') is not null)
+       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[])') is not null
+       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[],boolean)') is not null)
       and exists (select 1 from information_schema.columns
                   where table_schema = 'public' and table_name = 'groups' and column_name = 'closed_at')),
   (37, 'Fotos de perfil (0044)', to_regclass('public.contact_avatars') is not null),
@@ -11457,7 +11869,8 @@ from (values
   (63, 'Sincronizar contatos (0072)', to_regprocedure('public.request_contacts_sync()') is not null),
   (64, 'Contatos com o nome salvo (0073)', to_regprocedure('public.save_wa_contacts(uuid,jsonb)') is not null),
   (65, 'Enviar áudio (0074)', to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb)') is not null
-       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[])') is not null),
+       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[])') is not null
+       or to_regprocedure('public.send_group_message(uuid,text,uuid,boolean,jsonb,text[],boolean)') is not null),
   (66, 'Nome salvo pelo número (0075)', to_regprocedure('public.phone_key(text)') is not null),
   (67, 'Verificação completa cliente × equipe (0076)', to_regclass('public.group_participants_lid_idx') is not null),
   (68, 'Número do LID pela sessão (0077)', to_regprocedure('public.lid_phone(uuid,text)') is not null),
@@ -11613,8 +12026,9 @@ from (values
   (198, 'Revisão e aprendizado do sem resposta (0207)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%no_reply%')),
   (199, 'Marcar como respondida definitivo (0208)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%sustentam o%')),
   (200, 'Correção do registro da revisão (0209)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%v_company%')),
-  (201, 'Registro das quedas sem tempo em branco (0210)', exists (select 1 from pg_proc where proname = 'log_realtime_event' and pronamespace = 'public'::regnamespace and prosrc like '%p_down_ms is null%')),
   (201, 'Análise da conversa por IA (0210)', to_regprocedure('public.conversation_ai_summary(integer)') is not null),
-  (202, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (202, 'Registro das quedas sem tempo em branco (0212)', exists (select 1 from pg_proc where proname = 'log_realtime_event' and pronamespace = 'public'::regnamespace and prosrc like '%p_down_ms is null%')),
+  (203, 'Envio no grupo como no privado: fase 2 (0211)', to_regprocedure('public.resend_group_message(uuid,uuid)') is not null),
+  (204, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
