@@ -1,6 +1,6 @@
 'use client';
 
-import { Building2, Clock, MailOpen, MessageCircle, MessageSquareText, Phone, Search, Tag, UserCheck, X } from 'lucide-react';
+import { Building2, Clock, MailOpen, MessageCircle, MessageSquareText, Phone, Search, Tag, UserCheck, X, UserRound } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -138,6 +138,7 @@ export function PrivatePanel({
   hasNoSector,
   tags,
   me,
+  agents,
   seesAll,
   seesTeam,
 }: {
@@ -146,6 +147,8 @@ export function PrivatePanel({
   hasNoSector: boolean;
   tags: CustomerTag[];
   me: string;
+  /** usuários da equipe: opções do filtro por responsável */
+  agents: { id: string; name: string }[];
   seesAll: boolean;
   seesTeam: boolean;
 }) {
@@ -153,6 +156,8 @@ export function PrivatePanel({
   const [tab, setTab] = useState<Tab>(seesTeam ? 'team' : 'queue');
   const [sector, setSector] = useState('all');
   const [tagFilter, setTagFilter] = useState('all');
+  // 'all' = todos os responsáveis; 'none' = sem responsável; senão, o id do usuário (só na aba Todos)
+  const [owner, setOwner] = useState('all');
   // só conversas com mensagens que ninguém abriu (vale dentro da aba escolhida)
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [query, setQuery] = useState('');
@@ -162,11 +167,12 @@ export function PrivatePanel({
   useEffect(() => {
     const load = () => {
       try {
-        const saved = JSON.parse(sessionStorage.getItem(FILTERS_KEY) ?? 'null') as { tab?: Tab; sector?: string; tag?: string; query?: string; unread?: boolean } | null;
+        const saved = JSON.parse(sessionStorage.getItem(FILTERS_KEY) ?? 'null') as { tab?: Tab; sector?: string; tag?: string; owner?: string; query?: string; unread?: boolean } | null;
         if (saved) {
           if (saved.tab === 'queue' || saved.tab === 'mine' || (saved.tab === 'team' && seesTeam)) setTab(saved.tab);
           if (saved.sector) setSector(saved.sector);
           if (saved.tag) setTagFilter(saved.tag);
+          if (saved.owner) setOwner(saved.owner);
           if (typeof saved.query === 'string') setQuery(saved.query);
           if (saved.unread === true) setUnreadOnly(true);
         }
@@ -180,11 +186,11 @@ export function PrivatePanel({
   useEffect(() => {
     if (!restored.current) return;
     try {
-      sessionStorage.setItem(FILTERS_KEY, JSON.stringify({ tab, sector, tag: tagFilter, query, unread: unreadOnly }));
+      sessionStorage.setItem(FILTERS_KEY, JSON.stringify({ tab, sector, tag: tagFilter, owner, query, unread: unreadOnly }));
     } catch {
       /* sem armazenamento da sessão */
     }
-  }, [tab, sector, tagFilter, query, unreadOnly]);
+  }, [tab, sector, tagFilter, owner, query, unreadOnly]);
 
   // relógio dos tempos dos cartões e atualização: a cada minuto (só com a aba visível) e a cada mudança nas conversas
   const [now, setNow] = useState(() => Date.now());
@@ -230,8 +236,11 @@ export function PrivatePanel({
   );
   // o painel só tem conversas em aberto: aguardando = sem responsável; meus = atribuídas a mim; todos = a equipe toda
   const inTab = (c: PanelChat, t: Tab) => t === 'team' || (t === 'mine' ? c.assigned_to === me : !c.assigned_to);
+  // filtro por responsável: só na aba Todos, para quem vê a equipe (as outras abas já são sem responsável / minhas)
+  const showOwnerFilter = seesTeam && agents.length > 0 && tab === 'team';
+  const ownerOk = (c: PanelChat, t: Tab) => t !== 'team' || !seesTeam || owner === 'all' || (owner === 'none' ? !c.assigned_to : c.assigned_to === owner);
   const tabInfo = (t: Tab) => {
-    const list = base.filter((c) => inTab(c, t));
+    const list = base.filter((c) => inTab(c, t) && ownerOk(c, t));
     return { count: list.length, unread: list.filter((c) => c.unread_count > 0).length };
   };
   const TABS: { key: Tab; label: string; title: string }[] = [
@@ -242,12 +251,13 @@ export function PrivatePanel({
   // do último cliente que escreveu para o primeiro (sem mensagem do cliente, no fim)
   const byClient = (a: PanelChat, b: PanelChat) =>
     (b.last_client_message_at ?? '').localeCompare(a.last_client_message_at ?? '') || (b.last_message_at ?? '').localeCompare(a.last_message_at ?? '');
-  const unreadCount = base.filter((c) => inTab(c, tab) && c.unread_count > 0).length;
-  const shown = base.filter((c) => inTab(c, tab) && (!unreadOnly || c.unread_count > 0)).sort(byClient);
-  const activeFilters = [sector !== 'all', tagFilter !== 'all', unreadOnly, Boolean(q)].filter(Boolean).length;
+  const unreadCount = base.filter((c) => inTab(c, tab) && ownerOk(c, tab) && c.unread_count > 0).length;
+  const shown = base.filter((c) => inTab(c, tab) && ownerOk(c, tab) && (!unreadOnly || c.unread_count > 0)).sort(byClient);
+  const activeFilters = [sector !== 'all', tagFilter !== 'all', showOwnerFilter && owner !== 'all', unreadOnly, Boolean(q)].filter(Boolean).length;
   const clear = () => {
     setSector('all');
     setTagFilter('all');
+    setOwner('all');
     setUnreadOnly(false);
     setQuery('');
   };
@@ -298,6 +308,19 @@ export function PrivatePanel({
                   </option>
                 ))}
                 {hasNoSector && <option value="none">Sem setor</option>}
+              </select>
+            </FilterField>
+          )}
+          {showOwnerFilter && (
+            <FilterField label="Responsável" icon={UserRound}>
+              <select value={owner} onChange={(e) => setOwner(e.target.value)} aria-label="Filtrar por responsável" className={cn(FIELD, owner !== 'all' && ACTIVE_FIELD)}>
+                <option value="all">Todos os responsáveis</option>
+                <option value="none">Sem responsável</option>
+                {agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.id === me ? `${a.name} (você)` : a.name}
+                  </option>
+                ))}
               </select>
             </FilterField>
           )}
