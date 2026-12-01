@@ -17,6 +17,7 @@ import { Avatar } from '@/components/avatar';
 import { useRegisterGallery } from '@/lib/image-gallery';
 import { PrivateFiles } from './private-files';
 import { keepNewerMessage as keepNewer } from '@/lib/keep-newer-message';
+import { isEarlyId, mergeRows } from '@/lib/early-message';
 import { waFormat } from '@/components/wa-text';
 import { ContactCards } from '@/components/contact-cards';
 import { assignPrivateChat, deletePrivateChat, markPrivateChatRead, markPrivateChatUnread, preparePrivateUpload, resendPrivateMessage, sendPrivateContact, sendPrivateMessage, startPrivateChat, type PrivateMedia as PrivateMediaInput } from './actions';
@@ -397,12 +398,7 @@ function ChatView({
 
   // Confirmação do envio sem depender do tempo real: o aviso do Supabase Realtime chegou a levar mais de 10 s depois de a mensagem
   // já ter sido enviada. Depois de enviar, o painel consulta a fila (leitura rápida) até a mensagem sair e entra com ela na conversa.
-  const mergeMessages = (rows: PrivateMessage[]) =>
-    setMessages((prev) => {
-      const byId = new Map((prev ?? []).map((x) => [x.id, x]));
-      for (const m of rows) byId.set(m.id, keepNewer(byId.get(m.id), m));
-      return [...byId.values()].sort((a, b) => (a.sent_at < b.sent_at ? -1 : 1));
-    });
+  const mergeMessages = (rows: PrivateMessage[]) => setMessages((prev) => mergeRows(prev, rows, keepNewer));
   const mergeMessage = (m: PrivateMessage) => mergeMessages([m]);
   // busca de novo o que pode ter se perdido (tempo real caiu, aba dormiu, internet voltou) e confere de tempos em tempos:
   // as últimas mensagens (com tiques e apagadas) e a fila de envio
@@ -502,6 +498,19 @@ function ChatView({
     });
     if (o.status === 'failed') toast.error('Mensagem não enviada', { description: o.error ?? undefined });
   };
+  // aviso antecipado do worker: o texto foi aceito pelo WhatsApp (✓). Tira o "enviando…" e mostra a mensagem já com o tique; a linha
+  // real, que chega logo depois, a substitui sem piscar
+  const applyEarly = (row: Record<string, unknown>) => {
+    const outId = typeof row.outgoing_id === 'string' ? row.outgoing_id : null;
+    const waId = typeof row.wa_message_id === 'string' ? row.wa_message_id : null;
+    if (outId) {
+      sentOut.current.add(outId);
+      setOutgoing((prev) => prev.filter((x) => x.id !== outId));
+      const t = timings.current.get(outId);
+      if (t && waId) t.waId = waId;
+    }
+    applyMessage(row as unknown as PrivateMessage);
+  };
   const applyReaction = (op: string, r: PrivateReaction | undefined) => {
     if (!r?.id) return;
     setReactions((prev) => {
@@ -535,7 +544,8 @@ function ChatView({
   const onBroadcast = (p: BroadcastPayload | 'resync') => {
     if (p === 'resync') return resyncChat();
     if (!p.row || p.row.chat_id !== chat.id) return;
-    if (p.table === 'private_messages' && p.op !== 'DELETE') applyMessage(p.row as unknown as PrivateMessage);
+    if (p.table === 'private_messages' && p.op === 'EARLY') applyEarly(p.row);
+    else if (p.table === 'private_messages' && p.op !== 'DELETE') applyMessage(p.row as unknown as PrivateMessage);
     else if (p.table === 'private_outgoing' && p.op !== 'DELETE') applyOutgoing(p.row as unknown as Outgoing);
     else if (p.table === 'private_reactions') applyReaction(p.op ?? '', p.row as unknown as PrivateReaction);
   };
@@ -618,7 +628,8 @@ function ChatView({
           const rest = prev.filter((x) => x.id !== localId);
           const row = res.ok ? res.data : null;
           // o aviso em tempo real pode ter chegado antes: sem repetir
-          return row && row.status !== 'sent' && !rest.some((x) => x.id === row.id) ? [...rest, row as Outgoing] : rest;
+          // se o aviso antecipado já mostrou a mensagem enviada, a linha da fila não volta
+          return row && row.status !== 'sent' && !sentOut.current.has(row.id) && !rest.some((x) => x.id === row.id) ? [...rest, row as Outgoing] : rest;
         });
         if (!res.ok) {
           setText(body);
@@ -717,6 +728,8 @@ function ChatView({
 
   const byId = useMemo(() => new Map((messages ?? []).map((m) => [m.id, m])), [messages]);
   const sentIds = useMemo(() => new Set((messages ?? []).map((m) => m.wa_message_id)), [messages]);
+  // meu nome, como aparece nas mensagens enviadas (o balão provisório já sai igual ao definitivo)
+  const myName = viewer.agents.find((a) => a.id === viewer.me)?.name ?? null;
   const queue = outgoing.filter((o) => !o.wa_message_id || !sentIds.has(o.wa_message_id));
   const dayFormat = useMemo(() => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium', timeZone }), [timeZone]);
   const title = chatTitle(chat);
@@ -885,7 +898,7 @@ function ChatView({
                       m.from_me ? 'rounded-br-md bg-brand-soft' : 'rounded-bl-md border border-line bg-surface',
                     )}
                   >
-                    {editing !== m.id && (
+                    {editing !== m.id && !isEarlyId(m.id) && (
                       <span className="absolute right-1.5 top-1.5">
                         <PrivateMessageMenu
                           message={m}
@@ -951,7 +964,9 @@ function ChatView({
           })}
           {queue.map((o) => (
             <div key={o.id} className="flex justify-end">
-              <div className={cn('max-w-[85%] rounded-2xl rounded-br-md px-3.5 py-2 text-sm sm:max-w-[75%]', o.status === 'failed' ? 'bg-critical/10' : 'bg-brand-soft/70')}>
+              {/* o mesmo balão da mensagem enviada (cor, margens, nome e hora): quando ela é confirmada, só o relógio vira tique, sem o balão mudar de tamanho */}
+              <div className={cn('relative max-w-[85%] rounded-2xl rounded-br-md py-2 pl-3.5 pr-7 text-sm shadow-sm sm:max-w-[75%]', o.status === 'failed' ? 'bg-critical/10' : 'bg-brand-soft')}>
+                {myName && <p className="mb-0.5 text-[9px] font-semibold text-brand-text">{myName}</p>}
                 {o.message_type === 'audio' ? (
                   <p className="mb-1 flex items-center gap-1.5 text-xs text-ink-2">
                     <Mic className="h-3.5 w-3.5" /> Áudio
@@ -972,7 +987,8 @@ function ChatView({
                     </>
                   ) : (
                     <>
-                      <Clock className="h-3.5 w-3.5" /> enviando…
+                      <span className="tabular">{formatTime(o.created_at, timeZone)}</span>
+                      <Clock className="h-3.5 w-3.5" aria-label="enviando" />
                     </>
                   )}
                 </p>
