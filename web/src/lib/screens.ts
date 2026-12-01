@@ -8,8 +8,9 @@
  * Telas fixas (`locked`) não se configuram por pessoa: as que são só do administrador da plataforma. Telas `adminDefault`
  * (Grupos, Acompanhamento) são, por padrão, só de administradores, mas o administrador pode liberar para outra pessoa; para
  * administradores ficam sempre ligadas. Quem recebe a liberação vê a tela só para consulta (sem os controles de gestão).
- * Telas `platformDefault` (Painel de privadas) são, por padrão, só do administrador da plataforma (ninguém mais vê, nem o
- * administrador da empresa); o administrador libera para quem quiser, pessoa a pessoa, e por enquanto fica desligada para todos.
+ * Telas `platformDefault` são, por padrão, só do administrador da plataforma (ninguém mais vê, nem o administrador da empresa);
+ * o administrador libera para quem quiser, pessoa a pessoa. Hoje nenhuma tela usa isso: o Painel de privadas já foi liberado para todos
+ * (o administrador ainda pode bloqueá-lo para uma pessoa em Configurações › Pessoas).
  * Sem dependências, para o menu, as páginas, a tela de Pessoas e os testes usarem a mesma regra.
  */
 import { canSeeMenu, MENU_ITEMS } from './menu.ts';
@@ -44,7 +45,7 @@ export const SCREENS: ScreenDef[] = [
   { href: '/pending', label: 'Aguardando resposta', description: 'Fila de clientes esperando resposta.', section: 'Grupos' },
   { href: '/demands', label: 'Demandas', description: 'Pedidos dos clientes e entregas.', section: 'Grupos' },
   { href: '/private', label: 'Conversas privadas', description: 'Conversas 1 a 1 do WhatsApp conectado.', section: 'Conversas' },
-  { href: '/private-panel', label: 'Painel de privadas', description: 'Cartões das conversas privadas, um por conversa em aberto. Desligado por padrão: libere só para quem precisar.', section: 'Conversas', platformDefault: true },
+  { href: '/private-panel', label: 'Painel de privadas', description: 'Cartões das conversas privadas, um por conversa em aberto. Liberado para todos; dá para bloquear pessoa a pessoa.', section: 'Conversas' },
   { href: '/contacts', label: 'Contatos', description: 'Agenda de contatos do WhatsApp.', section: 'Conversas' },
   { href: '/broadcasts', label: 'Disparos', description: 'Envios em massa.', section: 'Automações', locked: 'platform' },
   { href: '/reports', label: 'Relatórios', description: 'Relatórios para imprimir ou exportar.', section: 'Gestão' },
@@ -81,7 +82,7 @@ type Who = { role: Role; platformAdmin: boolean };
 /** Acesso padrão do perfil (sem a escolha pessoal): o que vale hoje para a pessoa, pelo perfil e pelos menus da empresa. */
 export function defaultScreenAccess(config: Record<string, unknown> | null | undefined, href: string, who: Who): boolean {
   const isAdmin = who.role === 'admin' || who.platformAdmin;
-  // Grupos e Acompanhamento: por padrão só administradores; Painel de privadas: só o administrador da plataforma
+  // Grupos e Acompanhamento: por padrão só administradores (telas platformDefault: só o administrador da plataforma)
   const def = SCREENS.find((s) => s.href === href);
   if (def?.adminDefault) return isAdmin;
   if (def?.platformDefault) return who.platformAdmin;
