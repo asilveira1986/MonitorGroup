@@ -110,7 +110,8 @@ test('marcar como respondida vale de verdade: as mensagens deixam de pedir respo
   await t.db.query(`update public.messages set sent_at = now() - interval '30 hours' where id = $1`, [old]);
   await t.db.query(`update public.messages set sent_at = now() - interval '20 hours' where id = $1`, [m1]);
   await t.db.query(`update public.messages set sent_at = now() - interval '19 hours' where id = $1`, [m2]);
-  await t.db.query(`update public.groups set pending_since = now() - interval '20 hours', pending_message_id = $1, pending_count = 2 where id = '${G1}'`, [m2]);
+  // como no banco real, o "sem resposta" começa na hora da primeira mensagem que sustenta
+  await t.db.query(`update public.groups set pending_since = (select sent_at from public.messages where id = $2), pending_message_id = $1, pending_count = 2 where id = '${G1}'`, [m2, m1]);
   // o registro quebrado (tabela fora do ar) não impede a marcação
   await t.db.query('alter table public.followup_feedback rename to followup_feedback_off');
   assert.equal((await t.as(BIA, 'select public.mark_group_answered($1)', [G1])).error, null);
