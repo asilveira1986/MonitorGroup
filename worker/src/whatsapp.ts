@@ -42,6 +42,8 @@ import { chooseProfile, isPaired, type MonitorCreds } from './connection-profile
 import { runHistoryRecovery, type Cursor, type Page, type RecoveryResult } from './history-recovery.js';
 import { isInformational } from './informational.js';
 import { opensPendingPrivate } from './private-pending.js';
+import { sendEarly } from './early-broadcast.js';
+import { env } from './env.js';
 import { FOLLOWUP_RULES } from './followup-rules.js';
 import { addressedName, buildNameResolver, buildResolver, classifyFollowup, markAddressedElsewhere, mentionKeys, personKey, type FollowupMessage } from './followup.js';
 import { DEFAULT_COMMITMENT_VERBS } from './commitment.js';
@@ -3052,6 +3054,13 @@ export class WhatsAppManager {
         setTimeout(() => this.resendable.delete(waId), 10 * 60_000);
         const tSent = Date.now();
         const now = new Date().toISOString();
+        // texto simples: avisa a tela já (✓ na hora), sem esperar gravar no banco; a linha real a substitui logo depois (aviso do banco, 0205)
+        if (type === 'text' && !row.media_path && !row.forwarded && !row.quoted_message_id && !row.quoted_group_message_id && row.body) {
+          void sendEarly(
+            { supabaseUrl: env.supabaseUrl, serviceKey: env.supabaseServiceRoleKey },
+            { outgoingId: id, chatId: chat.id, companyId: session.companyId, waMessageId: waId, body: row.body as string, senderName: session.outbox.get(waId) ?? 'Painel', sentAt: now },
+          );
+        }
         // marca como enviada e grava na conversa ao mesmo tempo (duas idas ao banco viram uma); o eco do WhatsApp com o mesmo id é ignorado
         const [, { data: ing }] = await Promise.all([
           Promise.resolve(db.from('private_outgoing').update({ status: 'sent', wa_message_id: waId, sent_at: now, error: null }).eq('id', id)),
