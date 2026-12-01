@@ -78,6 +78,7 @@ export default async function PrivatePanelPage() {
           hasNoSector={usedSectors.has(null)}
           tags={(tagRows ?? []) as CustomerTag[]}
           me={me.id}
+          agents={((agents ?? []) as { id: string; name: string }[]).map((a) => ({ id: a.id, name: a.name }))}
           seesAll={Boolean(seesAll)}
           seesTeam={Boolean(seesTeamError ? seesAll : seesTeam)}
         />
