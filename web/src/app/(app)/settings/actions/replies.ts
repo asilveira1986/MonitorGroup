@@ -153,3 +153,22 @@ export async function saveFollowupSettings(values: { enabled: boolean; requestPh
   revalidatePath('/', 'layout');
   return { ok: true };
 }
+
+/**
+ * Análise da conversa por IA (0210): liga/desliga e o teto de análises por mês (0 = sem limite). Ligada, a IA decide a
+ * pendência da conversa no lugar das regras; desligada, valem as regras. Nos dois casos o worker recalcula os grupos aos poucos.
+ */
+export async function saveConversationAiSettings(values: { enabled: boolean; monthlyLimit: number }): Promise<Result> {
+  const profile = await requireAdmin();
+  const limit = Math.floor(Number(values.monthlyLimit));
+  if (!Number.isFinite(limit) || limit < 0 || limit > 1_000_000) return { ok: false, error: 'Informe um limite entre 0 e 1.000.000 (0 = sem limite).' };
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from('app_settings')
+    .update({ conversation_ai_enabled: values.enabled, conversation_ai_monthly_limit: limit, updated_at: new Date().toISOString() })
+    .eq('company_id', profile.company_id);
+  if (error) return /conversation_ai/.test(error.message) ? { ok: false, error: 'Falta aplicar o script do banco (item 0210).' } : result(error);
+  await supabase.rpc('recompute_followups');
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}

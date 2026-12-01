@@ -44,6 +44,7 @@ import { isInformational } from './informational.js';
 import { opensPendingPrivate } from './private-pending.js';
 import { FOLLOWUP_RULES } from './followup-rules.js';
 import { addressedName, buildNameResolver, buildResolver, classifyFollowup, markAddressedElsewhere, mentionKeys, personKey, type FollowupMessage } from './followup.js';
+import { aiFollowup } from './conversation-ai.js';
 import { DEFAULT_COMMITMENT_VERBS } from './commitment.js';
 
 const MAX_QR_ATTEMPTS = 6; // ~2 minutos esperando a leitura do QR code
@@ -592,21 +593,28 @@ export class WhatsAppManager {
       // sem data de corte: não descarta as pendências antigas que continuam valendo
       if (changed?.length) await db.rpc('rebuild_group_state', { p_group_id: groupId, p_live_since: '1970-01-01T00:00:00Z' });
     }
+    // análise por IA (0210, desligada por padrão): com ela ligada, decide a pendência no lugar das regras; sem certeza, erro, limite
+    // do mês ou desligada, vale o resultado das regras acima
+    const ai = await aiFollowup({ companyId, groupId, settings, messages: considered, teamReactions, rulesStatus: r.status }).catch((err) => {
+      logger.warn({ err, groupId }, 'falha na análise da conversa por IA; vale a pendência por regras');
+      return null;
+    });
+    const f = ai ?? r;
     const base = {
-      followup_status: r.status,
-      followup_kind: r.kind,
-      followup_reason: r.reason,
-      followup_excerpt: r.excerpt,
-      followup_trigger: r.trigger,
-      followup_message_id: r.messageId,
-      followup_since: r.since ? new Date(r.since).toISOString() : null,
-      followup_due_at: r.dueAt ? new Date(r.dueAt).toISOString() : null,
-      followup_actor: r.actor,
+      followup_status: f.status,
+      followup_kind: f.kind,
+      followup_reason: f.reason,
+      followup_excerpt: f.excerpt,
+      followup_trigger: f.trigger,
+      followup_message_id: f.messageId,
+      followup_since: f.since ? new Date(f.since).toISOString() : null,
+      followup_due_at: f.dueAt ? new Date(f.dueAt).toISOString() : null,
+      followup_actor: f.actor,
       followup_updated_at: now,
     };
     let { error: saveError } = await db
       .from('groups')
-      .update(this.followupColumns ? { ...base, followup_why: r.why ?? null, followup_rules_version: FOLLOWUP_RULES.version } : base)
+      .update(this.followupColumns ? { ...base, followup_why: f.why ?? null, followup_rules_version: FOLLOWUP_RULES.version } : base)
       .eq('id', groupId);
     if (saveError && this.followupColumns && /followup_why|followup_rules_version/.test(saveError.message)) {
       this.followupColumns = false; // sem o script 0206

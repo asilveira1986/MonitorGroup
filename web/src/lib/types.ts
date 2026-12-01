@@ -273,6 +273,10 @@ export type AppSettings = {
   pending_ignore_before?: string | null;
   followup_request_phrases?: string[] | null;
   followup_delivery_phrases?: string[] | null;
+  /** análise da conversa por IA no lugar da pendência por regras (0210; desligada por padrão) */
+  conversation_ai_enabled?: boolean;
+  /** teto de análises por mês (0 = sem limite) */
+  conversation_ai_monthly_limit?: number | null;
   reply_enabled: boolean;
   reply_sign_name: boolean;
   /** assinatura no privado (0116) */

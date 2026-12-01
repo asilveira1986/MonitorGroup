@@ -31,6 +31,8 @@ Sistema web que acompanha as mensagens recebidas e enviadas nos grupos de WhatsA
 
 **Como uma conversa é avaliada:** cada mensagem de um grupo é classificada como *cliente* ou *equipe*. Mensagens enviadas pelo número conectado e pelos atendentes cadastrados em **Configurações › Pessoas** contam como equipe. Quando um cliente escreve, o grupo entra na fila de pendências. Quando a equipe responde, a pendência fecha e o sistema registra o tempo de resposta, contado a partir da **última** mensagem do cliente antes da resposta. A fila de pendências e os alertas de "sem resposta" continuam contando a espera desde a primeira mensagem não respondida. Mensagens curtas de agradecimento ("ok", "obrigado", 👍) não abrem uma nova pendência (essa opção pode ser desligada).
 
+**Análise da conversa por IA** (desligada por padrão; **Configurações › Atendimento › Análise da conversa por IA**, só administradores): o Claude Haiku lê as últimas 40 mensagens de cada grupo (e-mail, telefone, CPF/CNPJ e números longos são mascarados antes do envio) e decide se o grupo está **aguardando resposta da empresa**, **aguardando resposta do cliente** ou com o **assunto encerrado**. Ligada, essa decisão **substitui a pendência por regras** (etiquetas "Pendente empresa" / "Pendente cliente" do Painel de grupos e a barra em cima da conversa, que ganha a etiqueta **IA** com o motivo e o botão **Reanalisar**). Desligada, sem `ANTHROPIC_API_KEY` no worker, ou quando a IA tem pouca certeza, dá erro/recusa ou o limite mensal de análises acaba, **vale a pendência por regras de sempre**. O "Aguardando resposta" (fila, SLA e alertas) continua sendo calculado só pelas regras. Cada grupo só é analisado de novo quando a conversa muda. A mesma tela mostra a concordância da IA com as regras, as divergências (para conferir quem acertou antes de confiar) e o consumo de tokens do mês. Script do banco: 0210.
+
 ---
 
 ## Como colocar no ar (cerca de 30 minutos, sem instalar nada)
@@ -218,8 +220,9 @@ O worker precisa ficar ligado 24 horas por dia, porque mantém a conexão com o 
    | `APP_URL` | endereço do painel (ex.: `https://seu-painel.vercel.app`), usado nos links dos alertas |
    | `RESEND_API_KEY` | *(opcional)* chave do [Resend](https://resend.com) para os alertas por e-mail |
    | `ALERT_EMAIL_FROM` | *(opcional)* remetente, ex.: `Monitor <alertas@suaempresa.com>` |
-   | `ANTHROPIC_API_KEY` | *(opcional)* chave da API do Claude, usada só se a origem "IA" de demandas for ligada |
-   | `CLAUDE_MODEL` | *(opcional)* modelo usado na classificação; padrão `claude-opus-5-5` |
+   | `ANTHROPIC_API_KEY` | *(opcional)* chave da API do Claude, usada só se a origem "IA" de demandas ou a análise da conversa por IA forem ligadas |
+   | `CLAUDE_MODEL` | *(opcional)* modelo usado na classificação das demandas; padrão `claude-opus-5-5` |
+   | `CONVERSATION_AI_MODEL` | *(opcional)* modelo da análise da conversa por IA; padrão `claude-haiku-5-5` |
 
 4. Faça o deploy e mantenha **1 réplica**. Quando o log mostrar `worker do MonitorGroup no ar`, ele está funcionando.
 

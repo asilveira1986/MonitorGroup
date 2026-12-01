@@ -13,7 +13,7 @@ const split = (text: string) => text.split(/[,\n;]+/).map((p) => p.trim()).filte
 
 /**
  * Pendência da conversa por regras (0167): o sistema lê a conversa e diz se a próxima ação é da empresa (pergunta sem
- * resposta, promessa sem entrega) ou do cliente (a equipe pediu algo). Sem IA, sem custo.
+ * resposta, promessa sem entrega) ou do cliente (a equipe pediu algo). Sem IA, sem custo (a IA é opcional: conversation-ai-settings.tsx).
  */
 export function FollowupSettings({ settings, disabled }: { settings: AppSettings; disabled: boolean }) {
   const [enabled, setEnabled] = useState(settings.followup_enabled !== false);
@@ -28,7 +28,7 @@ export function FollowupSettings({ settings, disabled }: { settings: AppSettings
     <Card>
       <CardHeader
         title="Pendências da conversa"
-        description='Lê as últimas mensagens de cada grupo e mostra com quem ficou a próxima ação: "Pendente empresa" ou "Pendente cliente". Aparece no Painel de grupos (etiqueta e filtro) e em cima da conversa do grupo. Por regras, sem IA.'
+        description='Lê as últimas mensagens de cada grupo e mostra com quem ficou a próxima ação: "Pendente empresa" ou "Pendente cliente". Aparece no Painel de grupos (etiqueta e filtro) e em cima da conversa do grupo. Por regras, sem IA; a análise por IA (abaixo) pode decidir no lugar das regras.'
       />
       <div className="divide-y divide-line px-4 pb-4 sm:px-5">
         <Row
