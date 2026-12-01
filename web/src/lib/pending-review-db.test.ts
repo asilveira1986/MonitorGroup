@@ -26,7 +26,7 @@ async function setup() {
     create function public.visible_group_ids() returns uuid[] language sql stable as $$ select array['${G1}'::uuid, '${G2}'::uuid] $$;
     create table public.app_settings (company_id uuid primary key, ignore_phrases text[] not null default '{}');
     create table public.groups (id uuid primary key, company_id uuid, name text, pending_since timestamptz, pending_message_id uuid, pending_count int default 0);
-    create table public.messages (id uuid primary key default gen_random_uuid(), company_id uuid, group_id uuid, from_team boolean default false, body text, opens_pending boolean default true, sent_at timestamptz default now());
+    create table public.messages (id uuid primary key default gen_random_uuid(), group_id uuid, from_team boolean default false, body text, opens_pending boolean default true, sent_at timestamptz default now());
     create table public.alerts (id uuid primary key default gen_random_uuid(), group_id uuid, type text, status text, resolved_at timestamptz);
     create table public.activity_log (id bigserial primary key, company_id uuid, user_id uuid, user_email text, user_name text,
       category text, action text, entity text, entity_id text, summary text, details jsonb);
@@ -35,6 +35,7 @@ async function setup() {
   await db.exec(read('0206_followup_transparency.sql'));
   await db.exec(read('0207_pending_review.sql'));
   await db.exec(read('0208_mark_answered_durable.sql'));
+  await db.exec(read('0209_fix_feedback_company.sql'));
   await db.exec(`
     insert into public.companies values ('${CO}');
     insert into public.profiles values ('${ANA}', '${CO}', 'ana@x.com', 'Ana', 'admin'), ('${BIA}', '${CO}', 'bia@x.com', 'Bia', 'agent'), ('${CAIO}', '${CO}', 'caio@x.com', 'Caio', 'agent');
@@ -51,7 +52,7 @@ async function setup() {
   };
   // o grupo fica sem resposta por causa de uma mensagem do cliente; a pessoa marca como respondida
   const answer = async (uid: string, group: string, body: string) => {
-    const m = (await db.query<{ id: string }>(`insert into public.messages (company_id, group_id, body) values ('${CO}', $1, $2) returning id`, [group, body])).rows[0].id;
+    const m = (await db.query<{ id: string }>(`insert into public.messages (group_id, body) values ($1, $2) returning id`, [group, body])).rows[0].id;
     await db.query(`update public.groups set pending_since = now(), pending_message_id = $1, pending_count = 1 where id = $2`, [m, group]);
     return as(uid, 'select public.mark_group_answered($1)', [group]);
   };
@@ -103,10 +104,10 @@ test('pergunta ou número não são aprendidos; "Era pedido" devolve a mensagem 
 
 test('marcar como respondida vale de verdade: as mensagens deixam de pedir resposta e o registro nunca impede a marcação', async () => {
   const t = await setup();
-  const old = (await t.db.query<{ id: string }>(`insert into public.messages (company_id, group_id, body, opens_pending) values ('${CO}', '${G1}', 'antiga', true) returning id`)).rows[0].id;
+  const old = (await t.db.query<{ id: string }>(`insert into public.messages (group_id, body, opens_pending) values ('${G1}', 'antiga', true) returning id`)).rows[0].id;
   await t.db.query(`update public.messages set opens_pending = true where id = $1`, [old]);
-  const m1 = (await t.db.query<{ id: string }>(`insert into public.messages (company_id, group_id, body) values ('${CO}', '${G1}', 'primeira') returning id`)).rows[0].id;
-  const m2 = (await t.db.query<{ id: string }>(`insert into public.messages (company_id, group_id, body) values ('${CO}', '${G1}', 'segunda') returning id`)).rows[0].id;
+  const m1 = (await t.db.query<{ id: string }>(`insert into public.messages (group_id, body) values ('${G1}', 'primeira') returning id`)).rows[0].id;
+  const m2 = (await t.db.query<{ id: string }>(`insert into public.messages (group_id, body) values ('${G1}', 'segunda') returning id`)).rows[0].id;
   await t.db.query(`update public.messages set sent_at = now() - interval '30 hours' where id = $1`, [old]);
   await t.db.query(`update public.messages set sent_at = now() - interval '20 hours' where id = $1`, [m1]);
   await t.db.query(`update public.messages set sent_at = now() - interval '19 hours' where id = $1`, [m2]);
