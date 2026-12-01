@@ -20,7 +20,23 @@ type Status =
       lastSeen: string;
       whatsappVersion: string | null;
       duplicate: string | null;
+      workerVersion: string | null;
+      followup: FollowupSweep | null;
+      /** hora da consulta (para saber há quanto tempo foi a última reavaliação) */
+      checkedAt: number;
     };
+
+/** Reavaliação das pendências das conversas, informada pelo worker no sinal de vida (0206). */
+type FollowupSweep = {
+  rules: number;
+  columns?: boolean;
+  lastAt: string | null;
+  lastDurationMs?: number;
+  evaluated: number;
+  remaining: number;
+  groups: number;
+  failures: number;
+};
 
 const OFFLINE_AFTER_MS = 70_000;
 
@@ -38,7 +54,7 @@ export function WorkerStatus({
     const load = async () => {
       const { data: rows, error } = await supabase
         .from("worker_status")
-        .select("id, last_seen_at, whatsapp_version, info")
+        .select("id, last_seen_at, whatsapp_version, version, info")
         .in("id", ["main", "standby"]);
       if (!alive) return;
       const data = rows?.find((r) => r.id === "main");
@@ -68,6 +84,9 @@ export function WorkerStatus({
           lastSeen: data.last_seen_at,
           whatsappVersion: data.whatsapp_version,
           duplicate,
+          workerVersion: (data as { version?: string | null }).version ?? null,
+          followup: ((data.info as { followup?: FollowupSweep } | null)?.followup ?? null) as FollowupSweep | null,
+          checkedAt: Date.now(),
         };
       setStatus(next);
       onChange?.(
@@ -103,6 +122,7 @@ export function WorkerStatus({
               ` · WhatsApp Web ${status.whatsappVersion}`}
           </span>
         </div>
+        <FollowupLine version={status.workerVersion} sweep={status.followup} now={status.checkedAt} />
         {status.duplicate && (
           <div className="flex gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-ink" />
@@ -169,6 +189,43 @@ export function WorkerStatus({
           <li>Depois de alterar variáveis, faça um novo deploy.</li>
         </ol>
       </div>
+    </div>
+  );
+}
+
+const SWEEP_STALE_MS = 15 * 60_000;
+
+/**
+ * Prova de que as regras de pendência estão rodando: versão do worker, versão das regras, quando foi a última reavaliação e
+ * quantas conversas ainda esperam o recálculo. Avisa quando a reavaliação parou.
+ */
+function FollowupLine({ version, sweep, now }: { version: string | null; sweep: FollowupSweep | null; now: number }) {
+  if (!sweep) {
+    return (
+      <p className="rounded-xl bg-surface-2 px-4 py-2 text-xs text-ink-2">
+        Pendências das conversas: o worker ainda não informou a reavaliação (publique a versão mais nova do worker).
+        {version && ` Versão do worker: ${version}.`}
+      </p>
+    );
+  }
+  const last = sweep.lastAt ? now - new Date(sweep.lastAt).getTime() : null;
+  const stopped = last === null || last > SWEEP_STALE_MS;
+  return (
+    <div className={`rounded-xl px-4 py-2 text-xs ${stopped ? "border border-warning/40 bg-warning/10 text-warning-ink" : "bg-surface-2 text-ink-2"}`}>
+      <p>
+        <span className="font-medium text-ink">Pendências das conversas:</span> regras versão {sweep.rules}
+        {version && ` · worker ${version}`}
+        {sweep.lastAt ? ` · última reavaliação ${timeAgo(sweep.lastAt)}` : " · ainda sem reavaliação desde que o worker subiu"}
+        {sweep.lastAt && ` (${sweep.evaluated} recalculada${sweep.evaluated === 1 ? "" : "s"} de ${sweep.groups} conversas)`}
+        {sweep.remaining > 0 && ` · ${sweep.remaining} aguardando recálculo`}
+        {sweep.failures > 0 && ` · ${sweep.failures} falha${sweep.failures === 1 ? "" : "s"} no último ciclo`}
+        {sweep.columns === false && " · falta rodar o script 0206 no banco"}
+      </p>
+      {stopped && (
+        <p className="mt-1 font-semibold">
+          A reavaliação das pendências não roda há mais de 15 minutos. Confira o worker no Railway.
+        </p>
+      )}
     </div>
   );
 }

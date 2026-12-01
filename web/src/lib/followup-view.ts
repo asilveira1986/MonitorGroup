@@ -15,6 +15,10 @@ export type FollowupInfo = {
   followup_due_at?: string | null;
   followup_actor?: string | null;
   followup_dismissed_by?: string | null;
+  /** por que está pendente, em frase (qual regra decidiu; 0206) */
+  followup_why?: string | null;
+  /** versão das regras com que foi calculada (0206) */
+  followup_rules_version?: number | null;
 };
 
 type FollowupBadge = {

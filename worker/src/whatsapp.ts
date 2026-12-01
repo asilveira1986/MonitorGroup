@@ -42,6 +42,7 @@ import { chooseProfile, isPaired, type MonitorCreds } from './connection-profile
 import { runHistoryRecovery, type Cursor, type Page, type RecoveryResult } from './history-recovery.js';
 import { isInformational } from './informational.js';
 import { opensPendingPrivate } from './private-pending.js';
+import { FOLLOWUP_RULES } from './followup-rules.js';
 import { addressedName, buildNameResolver, buildResolver, classifyFollowup, markAddressedElsewhere, mentionKeys, personKey, type FollowupMessage } from './followup.js';
 import { DEFAULT_COMMITMENT_VERBS } from './commitment.js';
 
@@ -412,6 +413,12 @@ export class WhatsAppManager {
 
   private followupTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private followupSweepBusy = false;
+  /** as colunas da versão das regras e do motivo (0206) existem? Vira false na primeira vez que o banco disser que não. */
+  private followupColumns = true;
+  /** a tabela da revisão (0206) existe? */
+  private followupFeedbackTable = true;
+  /** situação da última reavaliação das pendências, informada ao painel no sinal de vida */
+  private followupSweep = { lastAt: null as string | null, lastDurationMs: 0, evaluated: 0, remaining: 0, groups: 0, failures: 0 };
 
   /** Recalcula a pendência do grupo alguns segundos depois da última mensagem (várias seguidas = um cálculo só). */
   private scheduleFollowup(companyId: string, groupId: string) {
@@ -430,26 +437,55 @@ export class WhatsAppManager {
   private async sweepFollowups() {
     if (this.followupSweepBusy) return;
     this.followupSweepBusy = true;
+    const started = Date.now();
     try {
-      const { data, error } = await db
-        .from('groups')
-        .select('id, company_id, last_message_at, followup_updated_at')
-        .is('removed_at', null)
-        .not('last_message_at', 'is', null)
-        .order('last_message_at', { ascending: false })
-        .limit(2000);
+      const listGroups = () =>
+        db
+          .from('groups')
+          .select(this.followupColumns ? 'id, company_id, last_message_at, followup_updated_at, followup_rules_version' : 'id, company_id, last_message_at, followup_updated_at')
+          .is('removed_at', null)
+          .not('last_message_at', 'is', null)
+          .order('last_message_at', { ascending: false })
+          .limit(5000);
+      let { data, error } = await listGroups();
+      if (error && this.followupColumns && /followup_rules_version/.test(error.message)) {
+        this.followupColumns = false; // sem o script 0206: segue como antes, sem a versão das regras
+        ({ data, error } = await listGroups());
+      }
       if (error) {
         if (!/followup_updated_at/.test(error.message)) logger.warn({ err: error }, 'falha ao listar grupos para a pendência');
         return; // sem o script 0167
       }
-      const stale = (data ?? []).filter((g) => !g.followup_updated_at || g.last_message_at > g.followup_updated_at).slice(0, 300);
+      const rows = (data ?? []) as unknown as { id: string; company_id: string; last_message_at: string; followup_updated_at: string | null; followup_rules_version?: number | null }[];
+      // pendente de recálculo: nova mensagem depois do último cálculo, ou calculada com uma versão antiga das regras
+      const staleAll = rows.filter(
+        (g) => !g.followup_updated_at || g.last_message_at > g.followup_updated_at || (this.followupColumns && g.followup_rules_version !== FOLLOWUP_RULES.version),
+      );
+      const stale = staleAll.slice(0, 300);
+      let failures = 0;
       for (const g of stale) {
-        await this.refreshFollowup(g.company_id as string, g.id as string).catch((err) => logger.warn({ err, groupId: g.id }, 'falha ao calcular a pendência da conversa'));
+        await this.refreshFollowup(g.company_id, g.id).catch((err) => {
+          failures += 1;
+          logger.warn({ err, groupId: g.id }, 'falha ao calcular a pendência da conversa');
+        });
       }
-      if (stale.length) logger.info({ groups: stale.length }, 'pendência das conversas recalculada');
+      this.followupSweep = {
+        lastAt: new Date().toISOString(),
+        lastDurationMs: Date.now() - started,
+        evaluated: stale.length,
+        remaining: Math.max(0, staleAll.length - stale.length),
+        groups: rows.length,
+        failures,
+      };
+      if (stale.length) logger.info({ groups: stale.length, restantes: this.followupSweep.remaining, regras: FOLLOWUP_RULES.version }, 'pendência das conversas recalculada');
     } finally {
       this.followupSweepBusy = false;
     }
+  }
+
+  /** Para o sinal de vida do worker: versão das regras de pendência e como anda a reavaliação (aparece em Configurações › WhatsApp). */
+  followupStatus() {
+    return { rules: FOLLOWUP_RULES.version, columns: this.followupColumns, ...this.followupSweep };
   }
 
   /** Lê as últimas mensagens do grupo (depois do "Não está pendente", se houver) e grava com quem ficou a pendência. */
@@ -531,6 +567,7 @@ export class WhatsAppManager {
       commitmentPhrases: settings.demand_commitment_keywords ?? [],
       requestPhrases: settings.followup_request_phrases,
       deliveryPhrases: settings.followup_delivery_phrases,
+      notCourtesy: (settings as { followup_not_courtesy?: string[] | null }).followup_not_courtesy ?? null,
       timeZone: settings.timezone,
       businessEnd: settings.business_end.slice(0, 5),
     });
@@ -541,21 +578,51 @@ export class WhatsAppManager {
       // sem data de corte: não descarta as pendências antigas que continuam valendo
       if (changed?.length) await db.rpc('rebuild_group_state', { p_group_id: groupId, p_live_since: '1970-01-01T00:00:00Z' });
     }
-    await db
+    const base = {
+      followup_status: r.status,
+      followup_kind: r.kind,
+      followup_reason: r.reason,
+      followup_excerpt: r.excerpt,
+      followup_trigger: r.trigger,
+      followup_message_id: r.messageId,
+      followup_since: r.since ? new Date(r.since).toISOString() : null,
+      followup_due_at: r.dueAt ? new Date(r.dueAt).toISOString() : null,
+      followup_actor: r.actor,
+      followup_updated_at: now,
+    };
+    let { error: saveError } = await db
       .from('groups')
-      .update({
-        followup_status: r.status,
-        followup_kind: r.kind,
-        followup_reason: r.reason,
-        followup_excerpt: r.excerpt,
-        followup_trigger: r.trigger,
-        followup_message_id: r.messageId,
-        followup_since: r.since ? new Date(r.since).toISOString() : null,
-        followup_due_at: r.dueAt ? new Date(r.dueAt).toISOString() : null,
-        followup_actor: r.actor,
-        followup_updated_at: now,
-      })
+      .update(this.followupColumns ? { ...base, followup_why: r.why ?? null, followup_rules_version: FOLLOWUP_RULES.version } : base)
       .eq('id', groupId);
+    if (saveError && this.followupColumns && /followup_why|followup_rules_version/.test(saveError.message)) {
+      this.followupColumns = false; // sem o script 0206
+      ({ error: saveError } = await db.from('groups').update(base).eq('id', groupId));
+    }
+    if (saveError) throw saveError;
+    // mensagens que a regra de resposta curta tratou como cortesia: ficam registradas para a revisão (Configurações › Atendimento)
+    if (r.softIds?.length && this.followupFeedbackTable) await this.recordSoftCourtesy(companyId, groupId, r.softIds, considered);
+  }
+
+  private async recordSoftCourtesy(companyId: string, groupId: string, ids: string[], messages: FollowupMessage[]) {
+    const { data: known, error } = await db.from('followup_feedback').select('message_id').eq('kind', 'soft_courtesy').in('message_id', ids);
+    if (error) {
+      if (/followup_feedback/.test(error.message)) this.followupFeedbackTable = false; // sem o script 0206
+      return;
+    }
+    const have = new Set((known ?? []).map((k) => k.message_id as string));
+    const norm = (t: string) =>
+      t
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+    const rows = ids
+      .filter((id) => !have.has(id))
+      .map((id) => messages.find((m) => m.id === id))
+      .filter((m): m is FollowupMessage => Boolean(m?.body?.trim()))
+      .map((m) => ({ company_id: companyId, group_id: groupId, message_id: m.id, kind: 'soft_courtesy', body: m.body!.trim().slice(0, 200), norm: norm(m.body!) }));
+    if (rows.length) await db.from('followup_feedback').insert(rows);
   }
 
   private copySyncBusy = false;

@@ -55,7 +55,7 @@ async function heartbeat(manager: WhatsAppManager) {
     last_seen_at: new Date().toISOString(),
     version: process.env.RAILWAY_GIT_COMMIT_SHA?.slice(0, 7) ?? null,
     whatsapp_version: manager.whatsappVersion(),
-    info: { sessions: manager.status(), host, waiting_for: role === 'waiting' ? waitingFor : null, push: pushStatus() },
+    info: { sessions: manager.status(), host, waiting_for: role === 'waiting' ? waitingFor : null, push: pushStatus(), followup: manager.followupStatus() },
   });
   if (error && !heartbeatWarned) {
     heartbeatWarned = true;

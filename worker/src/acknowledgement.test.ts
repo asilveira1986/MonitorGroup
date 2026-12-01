@@ -90,3 +90,28 @@ test('"por nada", "de nada" e "disponha" depois da equipe são cortesia, não pe
     assert.equal(isThanksAfterTeam('text', no), false, no);
   }
 });
+
+test('resposta curta depois da equipe, sem pedido: cortesia mesmo sem palavra de agradecimento conhecida', async () => {
+  const { isShortCourtesyAfterTeam } = await import('./acknowledgement.js');
+  for (const ok of ['por nada', 'Imagina!', 'Isso mesmo', 'Tranquilo então', 'Foi um prazer', 'Pode deixar'.replace('Pode deixar', 'Combinado assim')]) {
+    assert.equal(isShortCourtesyAfterTeam('text', ok), true, ok);
+  }
+  for (const no of [
+    'Qual o prazo?', // pergunta
+    'Bom dia', // cumprimento espera retorno
+    'Pode me enviar?', // pedido
+    'Não recebi', // negação
+    'Preciso do extrato', // pedido
+    'Ainda falta o contrato', // problema
+    'Dia 12 então', // número
+    'segue https://x.com/a', // endereço
+    'Esse é o documento que eu mandei ontem para vocês', // longa
+    'Urgente',
+  ]) {
+    assert.equal(isShortCourtesyAfterTeam('text', no), false, no);
+  }
+  assert.equal(isShortCourtesyAfterTeam('image', 'por nada'), false);
+  // frases marcadas como "Era pedido" nunca valem
+  assert.equal(isShortCourtesyAfterTeam('text', 'Tranquilo então', ['tranquilo']), false);
+  assert.equal(isShortCourtesyAfterTeam('text', 'Imagina', ['tranquilo']), true);
+});

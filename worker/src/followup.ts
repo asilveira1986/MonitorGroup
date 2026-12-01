@@ -14,7 +14,7 @@
  * Arquivo puro (sem banco nem WhatsApp): o worker busca as mensagens, chama `classifyFollowup` e grava o resultado.
  */
 import { findCommitment } from './commitment.js';
-import { isThanksAfterTeam } from './acknowledgement.js';
+import { hitsNotCourtesy, isShortCourtesyAfterTeam, isThanksAfterTeam } from './acknowledgement.js';
 import { parsePromise } from './dates.js';
 import { DEFAULT_DELIVERY_PHRASES, DEFAULT_REQUEST_PHRASES } from './followup-phrases.js';
 
@@ -69,6 +69,10 @@ type FollowupResult = {
   actor: string | null;
   /** mensagens do cliente que NÃO pediram resposta da empresa por a bola estar com ele (a equipe pediu algo e ele só se desculpou, avisou que não deu...) */
   heldIds?: string[];
+  /** por que está assim, em frase para a tela (qual regra decidiu) */
+  why?: string | null;
+  /** mensagens que a regra de resposta curta tratou como cortesia (para a revisão) */
+  softIds?: string[];
 };
 
 type FollowupOptions = {
@@ -76,6 +80,8 @@ type FollowupOptions = {
   commitmentPhrases: string[];
   requestPhrases?: string[] | null;
   deliveryPhrases?: string[] | null;
+  /** frases que nunca valem como cortesia (marcadas como "Era pedido") */
+  notCourtesy?: string[] | null;
   timeZone: string;
   businessEnd: string;
 };
@@ -387,6 +393,7 @@ export function classifyFollowup(messages: FollowupMessage[], opts: FollowupOpti
 
   const ordered = [...messages].sort((a, b) => a.at - b.at);
   const held: string[] = [];
+  const soft: string[] = [];
   for (const [i, m] of ordered.entries()) {
     const text = ` ${normalize(m.body ?? '')} `;
     const hasFile = FILE_TYPES.has(m.type);
@@ -450,7 +457,16 @@ export function classifyFollowup(messages: FollowupMessage[], opts: FollowupOpti
     // cliente: agradecimento/confirmação (a regra de ignorar do sistema, ou o agradecimento logo depois da equipe:
     // "Bom obrigado por analisar o contrato") não abre pendência
     const afterTeam = i > 0 && ordered[i - 1].fromTeam;
-    if (!m.opensPending || (afterTeam && isThanksAfterTeam(m.type, m.body))) {
+    // resposta curta logo depois da equipe, sem pergunta, pedido, número nem problema ("Por nada", "Imagina"): cortesia, mesmo sem
+    // uma palavra de agradecimento conhecida. Só quando a equipe não pediu nada ao cliente (aí a resposta é a entrega pedida)
+    const denied = hitsNotCourtesy(m.body, opts.notCourtesy);
+    const thanksAfterTeam = afterTeam && !denied && isThanksAfterTeam(m.type, m.body);
+    const shortCourtesy = afterTeam && s.status !== 'client' && m.opensPending && !thanksAfterTeam && isShortCourtesyAfterTeam(m.type, m.body, opts.notCourtesy);
+    if (shortCourtesy) {
+      soft.push(m.id);
+      held.push(m.id);
+    }
+    if (!m.opensPending || thanksAfterTeam || shortCourtesy) {
       // "obrigado" depois do retorno da equipe à promessa, ou depois de uma resposta longa (a análise entregue na
       // própria mensagem): encerrado; nos outros casos não muda nada
       if (s.kind === 'promise' && (s.teamAfterPromise || (s.msg?.body?.length ?? 0) >= LONG_REPORT)) set('resolved', 'thanked', m);
@@ -485,7 +501,7 @@ export function classifyFollowup(messages: FollowupMessage[], opts: FollowupOpti
   }
 
   if (!s.status || !s.kind || !s.msg) {
-    return { status: null, kind: null, reason: null, excerpt: null, trigger: null, messageId: null, since: null, dueAt: null, actor: null };
+    return { status: null, kind: null, reason: null, excerpt: null, trigger: null, messageId: null, since: null, dueAt: null, actor: null, why: null, softIds: soft };
   }
   return {
     status: s.status,
@@ -498,6 +514,8 @@ export function classifyFollowup(messages: FollowupMessage[], opts: FollowupOpti
     dueAt: s.dueAt,
     actor: s.msg.sender,
     heldIds: held,
+    why: whyOf(s.kind, s.trigger),
+    softIds: soft,
   };
 }
 
@@ -657,6 +675,25 @@ export function markAddressedElsewhere(
     }
   });
   return hidden.size ? messages.map((m) => (hidden.has(m.id) ? { ...m, elsewhere: true } : m)) : messages;
+}
+
+/** Frase que explica qual regra decidiu (mostrada na conversa, para conferir se a regra acertou). */
+function whyOf(kind: FollowupKind, trigger: string | null): string {
+  const t = trigger ? ` Frase detectada: "${trigger}".` : '';
+  switch (kind) {
+    case 'question':
+      return `O cliente perguntou ou pediu (tem "?" ou uma frase de pedido) e a equipe ainda não respondeu depois.${t}`;
+    case 'reply':
+      return 'O cliente escreveu e a equipe ainda não respondeu depois. A mensagem não foi reconhecida como agradecimento, confirmação, informe nem resposta curta de cortesia.';
+    case 'promise':
+      return `A equipe prometeu algo e ainda não entregou nem respondeu com a análise.${t}`;
+    case 'received':
+      return 'A equipe pediu algo ao cliente, ele enviou (arquivo ou frase de entrega) e falta a equipe conferir.';
+    case 'request':
+      return `A equipe pediu algo ao cliente e ele ainda não enviou.${t}`;
+    default:
+      return REASON[kind];
+  }
 }
 
 const REASON: Record<FollowupKind, string> = {
