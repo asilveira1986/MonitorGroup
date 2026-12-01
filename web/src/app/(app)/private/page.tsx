@@ -19,7 +19,7 @@ export const metadata: Metadata = { title: 'Monitor Group · Conversas privadas'
 export default async function PrivatePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const profile = await requireMenu('/private');
   const supabase = await createClient();
-  const [{ data: allowed }, { data: openChats }, { data: mineChats }, { data: settings }, { data: instance }, { data: tagRows }] = await Promise.all([
+  const [{ data: allowed }, { data: openChats }, { data: mineChats }, { data: settings }, { data: instance }, { data: tagRows }, { data: seesAll }, { data: seesTeam, error: seesTeamError }, { data: agents }, { data: instRows }, { data: sectorRows }, { count: openChatCount }] = await Promise.all([
     supabase.rpc('can_use_private_chats'),
     // em aberto: as 300 mais recentes. As finalizadas NÃO vêm daqui: o navegador as busca direto no banco ao abrir a aba
     // "Finalizado" (esta página é refeita a cada minuto; carregar mil finalizadas toda vez encarecia a hospedagem)
@@ -31,6 +31,18 @@ export default async function PrivatePage({ searchParams }: { searchParams: Prom
     supabase.from('whatsapp_instances').select('status').eq('status', 'connected').limit(1).maybeSingle(),
     // etiquetas de clientes (0103)
     supabase.from('customer_tags').select('id, name, color').order('name'),
+    // responsável pelas conversas (0114): administradores veem todas; a lista de quem pode receber
+    supabase.rpc('private_sees_all'),
+    // vê as conversas de todos: administradores e quem é do setor padrão (0129)
+    supabase.rpc('private_sees_team'),
+    supabase.rpc('private_chat_agents'),
+    // setor de cada número (0121): filtro por setor
+    supabase.from('whatsapp_instances').select('*'),
+    supabase.from('sectors').select('id, name').order('name'),
+    // recuperar mensagens de todas as conversas (0191, experimental): só o administrador geral da plataforma
+    profile.platform_admin
+      ? supabase.from('private_chats').select('id', { count: 'exact', head: true }).is('closed_at', null)
+      : Promise.resolve({ count: 0 }),
   ]);
   // as 300 mais recentes e as do próprio usuário (sem repetir)
   const chats = [...(openChats ?? []), ...(mineChats ?? []).filter((m) => !(openChats ?? []).some((o) => o.id === m.id))];
@@ -47,16 +59,6 @@ export default async function PrivatePage({ searchParams }: { searchParams: Prom
     const jid = [c.jid, phoneJid(c)].find((j) => j && withPhoto.has(j));
     if (jid) photos[c.id] = jid;
   }
-  // responsável pelas conversas (0114): administradores veem todas; a lista de quem pode receber
-  const [{ data: seesAll }, { data: seesTeam, error: seesTeamError }, { data: agents }, { data: instRows }, { data: sectorRows }] = await Promise.all([
-    supabase.rpc('private_sees_all'),
-    // vê as conversas de todos: administradores e quem é do setor padrão (0129)
-    supabase.rpc('private_sees_team'),
-    supabase.rpc('private_chat_agents'),
-    // setor de cada número (0121): filtro por setor
-    supabase.from('whatsapp_instances').select('*'),
-    supabase.from('sectors').select('id, name').order('name'),
-  ]);
   const byInstance: Record<string, string | null> = Object.fromEntries(
     ((instRows ?? []) as { id: string; sector_id?: string | null }[]).map((i) => [i.id, i.sector_id ?? null]),
   );
@@ -65,10 +67,6 @@ export default async function PrivatePage({ searchParams }: { searchParams: Prom
     ? { options: ((sectorRows ?? []) as { id: string; name: string }[]).filter((s) => usedSectors.has(s.id)), byInstance }
     : undefined;
   const sp = await searchParams;
-  // recuperar mensagens de todas as conversas (0191, experimental): só o administrador geral da plataforma
-  const { count: openChatCount } = profile.platform_admin
-    ? await supabase.from('private_chats').select('id', { count: 'exact', head: true }).is('closed_at', null)
-    : { count: 0 };
 
   return (
     <div data-wide>
