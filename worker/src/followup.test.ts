@@ -532,3 +532,20 @@ test('"Por nada" depois da equipe: cortesia (resposta curta); "Por nada ainda ch
   assert.equal(r.status, 'company');
   assert.match(r.why ?? '', /não foi reconhecida/);
 });
+
+test('reação da equipe (👍) à mensagem do cliente conta como resposta; reação a mensagem anterior ou a promessa não', () => {
+  const c = client('Preciso de um contato de referência', 0);
+  // sem reação: pendente
+  assert.equal(run([c]).status, 'company');
+  // com a reação da equipe depois da mensagem: respondida
+  const r = classifyFollowup([c], { ...opts, teamReactions: [{ messageId: c.id, at: c.at + 60_000 }] });
+  assert.equal(r.status, 'resolved');
+  assert.equal(r.kind, 'reacted');
+  // o cliente escreveu de novo depois: a reação foi à mensagem anterior, a nova segue pendente
+  const c1 = client('Bom dia, preciso de um retorno', 0);
+  const c2 = client('Alguém?', 10);
+  assert.equal(classifyFollowup([c1, c2], { ...opts, teamReactions: [{ messageId: c1.id, at: c1.at + 60_000 }] }).status, 'company');
+  // promessa da equipe não é encerrada por reação
+  const promise = team('Vou verificar e te retorno.', 1);
+  assert.equal(classifyFollowup([client('Preciso do extrato', 0), promise], { ...opts, teamReactions: [{ messageId: 'outra', at: 5 }] }).kind, 'promise');
+});

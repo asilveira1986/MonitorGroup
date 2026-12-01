@@ -5,4 +5,4 @@
  * Quem altera acknowledgement.ts, followup.ts ou followup-phrases.ts precisa subir `version` e atualizar `hash`: o teste
  * followup-rules.test.ts falha enquanto os dois não combinarem com os arquivos (o hash é a impressão digital das regras).
  */
-export const FOLLOWUP_RULES = { version: 1, hash: '4aa4a17612bfb2b0' };
+export const FOLLOWUP_RULES = { version: 2, hash: '0db08b0885ff9db8' };
