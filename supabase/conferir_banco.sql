@@ -257,6 +257,7 @@ from (values
   (195, 'Registro das quedas do tempo real (0204)', to_regprocedure('public.realtime_client_log_stats(integer)') is not null),
   (196, 'Aviso das conversas privadas por Broadcast (0205)', to_regprocedure('public.private_broadcast()') is not null),
   (197, 'Pendência: motivo, versão das regras e aprendizado (0206)', to_regprocedure('public.followup_review(integer)') is not null),
-  (198, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (198, 'Revisão e aprendizado do sem resposta (0207)', exists (select 1 from pg_proc where proname = 'mark_group_answered' and pronamespace = 'public'::regnamespace and prosrc like '%no_reply%')),
+  (199, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

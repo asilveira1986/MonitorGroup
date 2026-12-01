@@ -114,6 +114,10 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
   const { count: copiesCount } = isAdminUser
     ? await supabase.from('groups').select('id', { count: 'exact', head: true }).eq('jid', g.jid).neq('id', g.id).is('removed_at', null)
     : { count: 0 };
+  // a mensagem que mantém o grupo "sem resposta" (para mostrar qual é e por quê)
+  const { data: pendingMsg } = g.pending_since && g.pending_message_id
+    ? await supabase.from('messages').select('body, message_type, sender_name, sent_at').eq('id', g.pending_message_id).maybeSingle()
+    : { data: null };
   const replyBlocked = viewer
     ? 'Seu perfil é somente para ver os painéis.'
     : !settings?.reply_enabled
@@ -251,6 +255,16 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
                   <ActionButton action={markGroupAnswered.bind(null, g.id)} success="Marcada como respondida">
                     <CheckCheck className="h-3.5 w-3.5" /> Marcar como respondida
                   </ActionButton>
+                )}
+                {pendingMsg && (
+                  <p
+                    className="basis-full truncate text-[11px] text-ink-2"
+                    title="Por quê: a última mensagem do cliente ficou sem resposta da equipe e não foi reconhecida como agradecimento, confirmação ou informe. Se ela não pedia resposta, use Marcar como respondida: o sistema aprende com isso (Configurações › Atendimento › Revisão das pendências)."
+                  >
+                    <span className="font-medium text-ink">{pendingMsg.sender_name ?? 'Cliente'}:</span>{' '}
+                    {pendingMsg.body ? `“${pendingMsg.body}”` : `[${pendingMsg.message_type ?? 'mídia'}]`}{' '}
+                    <span className="text-muted">({formatDateTime(pendingMsg.sent_at, tz)})</span>
+                  </p>
                 )}
               </div>
             )}
