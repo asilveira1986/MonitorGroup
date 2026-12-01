@@ -6,6 +6,7 @@ import type { DetailsData } from '@/lib/indicators';
 import { dbResult as fail, type ActionResult as Result } from '@/lib/action-result';
 import { recalcCompanyGroups } from '@/lib/recalc-groups';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
+import type { OutgoingMessage } from '@/lib/types';
 
 
 export async function markGroupAnswered(groupId: string): Promise<Result> {
@@ -202,10 +203,10 @@ export async function sendGroupMessage(
   media: GroupAudio | GroupFile | null = null,
   /** pessoas marcadas com @ (identificadores do WhatsApp), 0147 */
   mentions: string[] = [],
-): Promise<Result> {
+): Promise<Result & { row?: OutgoingMessage | null }> {
   await requireProfile();
   const supabase = await createClient();
-  const { error } = await supabase.rpc('send_group_message', {
+  const { data, error } = await supabase.rpc('send_group_message', {
     p_group_id: groupId,
     p_body: body,
     p_quoted_message_id: quotedMessageId,
@@ -216,7 +217,9 @@ export async function sendGroupMessage(
     // pessoas marcadas (0147); sem ninguém marcado, o banco antigo segue aceitando o envio
     ...(mentions.length ? { p_mentions: mentions } : {}),
   });
-  return fail(error);
+  if (error) return fail(error);
+  // a linha criada na fila: a tela a mostra na hora e acompanha até sair (sem recarregar a página)
+  return { ok: true, row: (data as OutgoingMessage | null) ?? null };
 }
 
 /**
