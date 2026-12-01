@@ -52,6 +52,7 @@ export function Composer({
   replyTo,
   onClearReply,
   members = [],
+  track,
 }: {
   groupId: string;
   config: ReplyConfig;
@@ -59,10 +60,19 @@ export function Composer({
   onClearReply: () => void;
   /** participantes do grupo: "@" abre a lista para marcar alguém */
   members?: MentionMember[];
+  /** fila de envio da conversa: mostra o envio na hora e o acompanha até sair */
+  track: { upsert: (row: OutgoingMessage) => void; drop: (id: string) => void; watch: (id: string) => Promise<void> };
 }) {
   const router = useRouter();
   const [text, setText] = useState('');
   const [pending, start] = useTransition();
+  // a mesma mensagem de novo em poucos segundos costuma ser clique duplo ou "não vi que foi": pede confirmação
+  const lastSent = useRef<{ body: string; at: number } | null>(null);
+  const followSent = (row: OutgoingMessage | null | undefined) => {
+    if (!row?.id) return;
+    track.upsert(row);
+    void track.watch(row.id);
+  };
   const ref = useRef<HTMLTextAreaElement>(null);
   // mensagens rápidas: "\" + atalho antes do cursor abre a lista
   const [trigger, setTrigger] = useState<{ start: number; query: string } | null>(null);
@@ -187,22 +197,51 @@ export function Composer({
     // "@Nome" vira "@número" e as pessoas marcadas vão na lista de menções da mensagem
     const { text: body, mentions } = applyMentions(typed, picked);
     const queue = [...files];
-    start(async () => {
-      if (!queue.length) {
-        const res = await sendGroupMessage(groupId, body, replyTo?.id ?? null, closing, null, mentions);
+    if (!queue.length) {
+      const last = lastSent.current;
+      if (last && last.body === body && Date.now() - last.at < 8000 && !window.confirm('Você acabou de enviar esta mesma mensagem. Enviar de novo?')) return;
+      lastSent.current = { body, at: Date.now() };
+      // a mensagem entra na conversa na hora e a caixa é limpa; se falhar, o texto volta para a caixa
+      const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const wasClosing = closing;
+      const wasPicked = picked;
+      track.upsert({
+        id: localId,
+        group_id: groupId,
+        body,
+        text_to_send: body,
+        quoted_message_id: replyTo?.id ?? null,
+        status: 'pending',
+        error: null,
+        wa_message_id: null,
+        sender_name: 'Você',
+        created_by: null,
+        created_at: new Date().toISOString(),
+        sent_at: null,
+        message_type: 'text',
+      });
+      setText('');
+      setPicked([]);
+      setClosing(false);
+      const quotedId = replyTo?.id ?? null;
+      onClearReply();
+      start(async () => {
+        const res = await sendGroupMessage(groupId, body, quotedId, wasClosing, null, mentions);
+        track.drop(localId);
         if (!res.ok) {
           toast.error(res.error);
+          setText(typed);
+          setPicked(wasPicked);
+          setClosing(wasClosing);
           return;
         }
-        if (closing) toast.success('Conversa encerrada', { description: 'A próxima mensagem do cliente inicia uma nova conversa.' });
-        setClosing(false);
-        setText('');
-        setPicked([]);
-        onClearReply();
-        router.refresh();
+        followSent(res.row);
+        if (wasClosing) toast.success('Conversa encerrada', { description: 'A próxima mensagem do cliente inicia uma nova conversa.' });
         ref.current?.focus();
-        return;
-      }
+      });
+      return;
+    }
+    start(async () => {
       // cada arquivo vai direto para o Storage (link de upload do grupo) e o worker envia, na ordem:
       // o texto e a citação ficam no primeiro; a mensagem que encerra a conversa, no último
       for (let i = 0; i < queue.length; i++) {
@@ -226,6 +265,7 @@ export function Composer({
           toast.error(res.error);
           break;
         }
+        followSent(res.row);
         if (first) {
           setText('');
           setPicked([]);
@@ -260,6 +300,7 @@ export function Composer({
       toast.error(res.error);
       return false;
     }
+    followSent(res.row);
     onClearReply();
     router.refresh();
     return true;
@@ -531,14 +572,29 @@ const STATUS = {
 const FILE_LABEL: Record<string, string> = { image: 'Imagem', video: 'Vídeo', document: 'Documento', sticker: 'Figurinha' };
 
 /** Resposta do painel que ainda não voltou pelo WhatsApp (na fila, enviando ou com falha). */
-export function OutgoingBubble({ item, quoted, renderText }: { item: OutgoingMessage; quoted?: Message; renderText?: (text: string) => ReactNode }) {
+export function OutgoingBubble({
+  item,
+  quoted,
+  renderText,
+  onRetried,
+  onDiscarded,
+}: {
+  item: OutgoingMessage;
+  quoted?: Message;
+  renderText?: (text: string) => ReactNode;
+  /** voltou para a fila: a conversa volta a acompanhar o envio */
+  onRetried?: (item: OutgoingMessage) => void;
+  /** descartada: sai da fila da conversa */
+  onDiscarded?: (id: string) => void;
+}) {
   const [pending, start] = useTransition();
   const router = useRouter();
   const s = STATUS[item.status];
-  const run = (action: () => Promise<{ ok: boolean; error?: string }>) =>
+  const run = (action: () => Promise<{ ok: boolean; error?: string }>, done?: () => void) =>
     start(async () => {
       const res = await action();
       if (!res.ok) toast.error(res.error);
+      else done?.();
       router.refresh();
     });
 
@@ -579,14 +635,14 @@ export function OutgoingBubble({ item, quoted, renderText }: { item: OutgoingMes
             {item.error && <p className="text-[9px] text-critical-ink">{item.error}</p>}
             <div className="mt-1 flex justify-end gap-1">
               <button
-                onClick={() => run(() => retryGroupMessage(item.id))}
+                onClick={() => run(() => retryGroupMessage(item.id), () => onRetried?.(item))}
                 disabled={pending}
                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-ink hover:bg-surface"
               >
                 <RotateCcw className="h-3.5 w-3.5" /> Tentar de novo
               </button>
               <button
-                onClick={() => run(() => discardGroupMessage(item.id))}
+                onClick={() => run(() => discardGroupMessage(item.id), () => onDiscarded?.(item.id))}
                 disabled={pending}
                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-ink-2 hover:bg-surface hover:text-critical-ink"
               >

@@ -10,6 +10,7 @@ import { cn, formatDateTime, formatDuration, formatPhone, formatTime } from '@/l
 import { createClient } from '@/lib/supabase/client';
 import { ChatSearch, type SearchHit } from '@/components/chat-search';
 import type { Message, OutgoingMessage } from '@/lib/types';
+import { mergeQueue } from '@/lib/group-queue';
 import { Composer, OutgoingBubble, type ReplyConfig } from './composer';
 import Link from 'next/link';
 import { ClipboardList } from 'lucide-react';
@@ -37,6 +38,8 @@ const TYPE_LABEL: Record<string, string> = {
   poll: '📊 Enquete',
 };
 
+/** Esperas (ms) entre as consultas que confirmam o envio: rápidas no começo, mais espaçadas depois (cerca de 40 s no total). */
+const CONFIRM_WAITS_MS = [350, 350, 450, 450, 600, 600, 800, 800, 1000, 1000, 1500, 1500, 2000, 2000, 3000, 3000, 4000, 4000, 4000, 4000];
 const MEDIA_TYPES = new Set(['image', 'video', 'audio', 'document']);
 /** pacotes técnicos do WhatsApp (ex.: "secretEncrypted"): nunca aparecem na conversa (o banco também barra, 0064) */
 const TECHNICAL_TYPES = new Set([
@@ -237,12 +240,44 @@ export function Conversation({
   const [patches, setPatches] = useState<Map<string, Message>>(new Map());
   // mensagens novas chegando em tempo real: aparecem na hora, sem esperar a tela recarregar
   const [arrived, setArrived] = useState<Map<string, Message>>(new Map());
+  // fila de envio desta tela: o que acabou de ser enviado aparece na hora e é acompanhado até sair (sem recarregar a página)
+  const [localOut, setLocalOut] = useState<Map<string, OutgoingMessage>>(new Map());
+  // envios já confirmados aqui: a linha antiga da fila (vinda da página) não volta
+  const [doneOut, setDoneOut] = useState<Set<string>>(new Set());
   // arquivos abertos/tocados agora: contam como vistos
   const [viewed, setViewed] = useState<Set<string>>(new Set());
   const [demandFrom, setDemandFrom] = useState<Message | null>(null);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   // encaminhar / responder no privado (0105)
   const [share, setShare] = useState<{ source: ShareSource; mode: ShareMode } | null>(null);
+  const upsertOut = useCallback((row: OutgoingMessage) => setLocalOut((prev) => new Map(prev).set(row.id, row)), []);
+  const dropOut = useCallback((id: string) => setLocalOut((prev) => (prev.has(id) ? new Map([...prev].filter(([k]) => k !== id)) : prev)), []);
+  // acompanha o envio até sair: consulta a fila (leitura rápida) em vez de esperar o aviso em tempo real ou recarregar a página.
+  // Quando sai, a mensagem real entra na conversa; se falhar, mostra o erro com as opções de tentar de novo ou descartar
+  const watchOut = useCallback(
+    async (outId: string) => {
+      const supabase = createClient();
+      let mediaWaits = 0;
+      for (const wait of CONFIRM_WAITS_MS) {
+        await new Promise((r) => setTimeout(r, wait));
+        const { data: o } = await supabase.from('outgoing_messages').select('*').eq('id', outId).maybeSingle();
+        if (!o) return void dropOut(outId); // descartada
+        const row = o as OutgoingMessage;
+        if (row.status === 'failed') return void upsertOut(row);
+        upsertOut(row);
+        if (row.status !== 'sent' || !row.wa_message_id) continue;
+        const { data: m } = await supabase.from('messages').select('*').eq('group_id', groupId).eq('wa_message_id', row.wa_message_id).maybeSingle();
+        if (!m) continue; // ainda gravando a mensagem
+        // arquivo: o worker guarda o arquivo logo depois de gravar a mensagem; espera um pouco para ela já aparecer com ele
+        if (row.message_type && row.message_type !== 'text' && !(m as Message).media_path && (mediaWaits += 1) <= 6) continue;
+        setArrived((prev) => new Map(prev).set((m as Message).id, m as Message));
+        setDoneOut((prev) => new Set(prev).add(outId));
+        return void dropOut(outId);
+      }
+    },
+    [groupId, upsertOut, dropOut],
+  );
+  const outTrack = useMemo(() => ({ upsert: upsertOut, drop: dropOut, watch: watchOut }), [upsertOut, dropOut, watchOut]);
   const router = useRouter();
   const [, startAction] = useTransition();
   // "Conversar no privado" e "É da equipe" (menu ⋮ da mensagem)
@@ -479,11 +514,11 @@ export function Conversation({
     [chronological],
   );
   useRegisterGallery(galleryItems);
-  // a resposta enviada some da fila quando a mensagem dela chega pelo WhatsApp
-  const queued = useMemo(() => {
-    const arrived = new Set(messages.map((m) => m.wa_message_id));
-    return outgoing.filter((o) => !o.wa_message_id || !arrived.has(o.wa_message_id));
-  }, [messages, outgoing]);
+  // a resposta enviada some da fila quando a mensagem dela chega pelo WhatsApp; as desta tela valem sobre as da página
+  const queued = useMemo(
+    () => mergeQueue(outgoing, localOut, doneOut, new Set(messages.map((m) => m.wa_message_id))),
+    [messages, outgoing, localOut, doneOut],
+  );
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   // jid/LID/telefone -> participante
   const people = useMemo(() => {
@@ -824,12 +859,12 @@ export function Conversation({
         })}
 
         {queued.map((o) => (
-          <OutgoingBubble key={o.id} item={o} quoted={o.quoted_message_id ? byId.get(o.quoted_message_id) : undefined} renderText={(t) => withMentions(t, mentionName)} />
+          <OutgoingBubble key={o.id} item={o} onRetried={(row) => { upsertOut({ ...row, status: 'pending', error: null }); void watchOut(row.id); }} onDiscarded={dropOut} quoted={o.quoted_message_id ? byId.get(o.quoted_message_id) : undefined} renderText={(t) => withMentions(t, mentionName)} />
         ))}
       </div>
     </div>
       <div className="lg:shrink-0">
-        <Composer groupId={groupId} config={reply} replyTo={replyTo} onClearReply={() => setReplyTo(null)} members={mentionMembers} />
+        <Composer groupId={groupId} config={reply} replyTo={replyTo} onClearReply={() => setReplyTo(null)} members={mentionMembers} track={outTrack} />
       </div>
       {share && (
         <ShareDialog source={share.source} mode={share.mode} canPrivate={canPrivate} canGroup={reply.enabled} onClose={() => setShare(null)} />
