@@ -2,6 +2,7 @@ import { DesktopNoticePrompt } from '@/components/desktop-notice-prompt';
 import { MessageNotifier } from '@/components/message-notifier';
 import { PresenceProvider } from '@/components/presence';
 import { RealtimeListener } from '@/components/realtime-listener';
+import { RealtimeStatus } from '@/components/realtime-status';
 import { Sidebar } from '@/components/sidebar';
 import { appSettings } from '@/lib/app-settings';
 import { currentCompany, requireProfile } from '@/lib/auth';
@@ -94,6 +95,7 @@ export default async function AppLayout({ children }: LayoutProps<'/'>) {
         }}
       />
       <RealtimeListener />
+      <RealtimeStatus />
       <MessageNotifier
         config={{
           enabled: settings?.msg_alert_enabled ?? true,

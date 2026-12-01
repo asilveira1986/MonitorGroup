@@ -390,13 +390,42 @@ function ChatView({
 
   // Confirmação do envio sem depender do tempo real: o aviso do Supabase Realtime chegou a levar mais de 10 s depois de a mensagem
   // já ter sido enviada. Depois de enviar, o painel consulta a fila (leitura rápida) até a mensagem sair e entra com ela na conversa.
-  const mergeMessage = (m: PrivateMessage) =>
+  const mergeMessages = (rows: PrivateMessage[]) =>
     setMessages((prev) => {
-      const list = prev ?? [];
-      const i = list.findIndex((x) => x.id === m.id);
-      const next = i >= 0 ? list.map((x) => (x.id === m.id ? m : x)) : [...list, m];
-      return next.sort((a, b) => (a.sent_at < b.sent_at ? -1 : 1));
+      const byId = new Map((prev ?? []).map((x) => [x.id, x]));
+      for (const m of rows) byId.set(m.id, m);
+      return [...byId.values()].sort((a, b) => (a.sent_at < b.sent_at ? -1 : 1));
     });
+  const mergeMessage = (m: PrivateMessage) => mergeMessages([m]);
+  // busca de novo o que pode ter se perdido (tempo real caiu, aba dormiu, internet voltou) e confere de tempos em tempos:
+  // as últimas mensagens (com tiques e apagadas) e a fila de envio
+  const messagesRef = useRef(messages);
+  useEffect(() => {
+    messagesRef.current = messages;
+  });
+  const resyncChat = () => {
+    const chatId = chat.id;
+    if (loadedFor.current !== chatId || messagesRef.current === null) return;
+    const supabase = createClient();
+    void Promise.all([
+      supabase.from('private_messages').select('*').eq('chat_id', chatId).order('sent_at', { ascending: false }).limit(60),
+      supabase
+        .from('private_outgoing')
+        .select('id, chat_id, body, media_name, message_type, status, error, created_at, wa_message_id')
+        .eq('chat_id', chatId)
+        .in('status', ['pending', 'sending', 'failed'])
+        .order('created_at'),
+    ]).then(([m, o]) => {
+      if (loadedFor.current !== chatId || m.error || o.error) return;
+      const rows = (m.data ?? []) as PrivateMessage[];
+      const known = new Set((messagesRef.current ?? []).map((x) => x.id));
+      mergeMessages(rows);
+      // o que chegou do cliente enquanto o aviso estava fora: marca como lida, como faria o aviso em tempo real
+      if (!silent && rows.some((x) => !x.from_me && !known.has(x.id))) void markPrivateChatRead(chatId);
+      // a fila da conversa como está no banco (mantém só o que ainda está sendo enviado deste navegador)
+      setOutgoing((prev) => [...prev.filter((x) => x.id.startsWith('local-')), ...((o.data ?? []) as Outgoing[])]);
+    });
+  };
   const confirmSend = async (outId: string) => {
     const supabase = createClient();
     const chatId = chat.id;
@@ -475,6 +504,7 @@ function ChatView({
         const a = payload.new as { status: string; error: string | null };
         if (a.status === 'failed') toast.error('Não foi possível fazer no WhatsApp', { description: a.error ?? undefined });
       }),
+    { onResync: resyncChat, pollMs: 15_000 },
   );
   const reactionsOf = useMemo(() => {
     const map = new Map<string, PrivateReaction[]>();
@@ -1169,13 +1199,10 @@ export function PrivateInbox({
       toast.info(`A conversa com ${customer} foi liberada por ${admin}`, { description: e.note ? `Motivo: ${e.note}` : undefined });
       setChats((prev) => prev.map((x) => (x.id === e.chat_id ? { ...x, assigned_to: null, released_from: viewer.me } : x)));
     }),
+    // quem assumiu outra conversa nem sempre chega pelo tempo real: ao reconectar, ao ver a aba de novo e a cada minuto
+    // (só com a aba visível) a lista é buscada de novo
+    { onResync: () => router.refresh(), pollMs: 60_000 },
   );
-  // quem assumiu outra conversa nem sempre chega pelo tempo real: confere a lista de tempos em tempos
-  useEffect(() => {
-    // só com a aba visível: em segundo plano não refaz as consultas à toa
-    const t = setInterval(() => document.visibilityState === 'visible' && router.refresh(), 120_000);
-    return () => clearInterval(t);
-  }, [router]);
 
   const choose = useCallback(
     (id: string | null) => {
