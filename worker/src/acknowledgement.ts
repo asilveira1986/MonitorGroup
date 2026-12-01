@@ -140,3 +140,50 @@ export function isThanksAfterTeam(type: string, body: string | null): boolean {
   if (words.some((w) => REQUEST_WORDS.has(w))) return false;
   return words.some((w) => THANKS_RE.test(w));
 }
+
+/** A mensagem tem alguma das frases que a equipe marcou como "Era pedido" (nunca valem como cortesia)? */
+export function hitsNotCourtesy(body: string | null, notCourtesy?: string[] | null): boolean {
+  if (!body || !notCourtesy?.length) return false;
+  const clean = (t: string) =>
+    t
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z]+/g, ' ')
+      .trim();
+  const padded = ` ${clean(body)} `;
+  return notCourtesy.some((phrase) => {
+    const p = clean(phrase);
+    return Boolean(p) && padded.includes(` ${p} `);
+  });
+}
+
+/** Cumprimentos: uma resposta só com eles ("Bom dia") ainda espera retorno da equipe. */
+const GREETING_WORDS = new Set(['oi', 'ola', 'bom', 'boa', 'dia', 'tarde', 'noite', 'opa', 'eai', 'tudo']);
+/** Negação e contraste: "sem", "nem", "nunca"... costumam acompanhar problema. */
+const NEGATION_WORDS = new Set(['sem', 'nem', 'nunca', 'jamais', 'tampouco']);
+
+/**
+ * Resposta curta do cliente logo depois da equipe que não pede nada ("Por nada", "Imagina", "Isso mesmo"). Em vez de exigir uma
+ * palavra de agradecimento conhecida, vale o contrário: curta (até 5 palavras e 40 caracteres), sem pergunta, número, endereço, marcação, cumprimento, negação nem palavra de pedido/problema, é cortesia. As frases em
+ * `notCourtesy` (as que a equipe marcou como "Era pedido") nunca valem. Só o classificador da pendência usa, e só quando a
+ * equipe não pediu nada ao cliente.
+ */
+export function isShortCourtesyAfterTeam(type: string, body: string | null, notCourtesy?: string[] | null): boolean {
+  if (type !== 'text' || !body) return false;
+  const raw = body.trim();
+  if (!raw || raw.length > 40 || /[?@]|\d|https?:|www\./i.test(raw)) return false;
+  const norm = raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    // "de nada" / "por nada" são cortesia ("nada" sozinho é sinal de problema)
+    .replace(/\b(?:de|por) nada\b/g, 'disponha')
+    .replace(/[^a-z]+/g, ' ')
+    .trim();
+  const words = norm.split(' ').filter(Boolean);
+  if (!words.length || words.length > 5) return false;
+  if (words.some((w) => REQUEST_WORDS.has(w) || GREETING_WORDS.has(w) || NEGATION_WORDS.has(w))) return false;
+  if (hitsNotCourtesy(body, notCourtesy)) return false;
+  return true;
+}

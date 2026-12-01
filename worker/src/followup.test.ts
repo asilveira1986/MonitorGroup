@@ -443,9 +443,12 @@ test('cliente responde à equipe com uma frase curta e agradece: não é pendên
 });
 
 test('resposta curta sem o agradecimento no fim, ou com pedido, problema ou entrega: continua pendente', () => {
-  // ainda sem o agradecimento: pendente até ele chegar
-  assert.equal(run([team('Estou representando o Tarlles também', 0), say('Seguimos então', 27)]).status, 'company');
-  // o último é outra frase, não uma confirmação
+  // resposta curta logo depois da equipe, sem pedido nem pergunta: cortesia, mesmo sem o agradecimento (regra da resposta curta)
+  const short = say('Seguimos então', 27);
+  const shortRun = run([team('Estou representando o Tarlles também', 0), short]);
+  assert.equal(shortRun.status, 'resolved');
+  assert.deepEqual(shortRun.softIds, [short.id]);
+  // só vale logo depois da mensagem da equipe: depois de outra do cliente, volta a ser pendência
   assert.equal(run([team('Combinado.', 0), say('Fechado', 5), ack('Obrigado', 5), say('Seguimos assim', 6)]).status, 'company');
   // pedido, problema ou entrega no meio
   assert.equal(run([team('Combinado.', 0), say('Preciso do contrato', 5), ack('Obrigado', 5)]).status, 'company');
@@ -459,8 +462,8 @@ test('resposta curta sem o agradecimento no fim, ou com pedido, problema ou entr
 test('resposta curta + agradecimento: só vale logo depois da equipe, do mesmo cliente e se a equipe não pediu nada', () => {
   // ninguém da equipe falou antes
   assert.equal(run([say('Seguimos então', 0), ack('Obrigado', 1)]).status, 'company');
-  // o agradecimento é de outra pessoa
-  assert.equal(run([team('Combinado.', 0), say('Seguimos então', 5, { sender: 'Rodrigo' }), ack('Obrigado', 5, { sender: 'Marcos' })]).status, 'company');
+  // a resposta curta de outra pessoa do grupo, logo depois da equipe, também é cortesia
+  assert.equal(run([team('Combinado.', 0), say('Seguimos então', 5, { sender: 'Rodrigo' }), ack('Obrigado', 5, { sender: 'Marcos' })]).status, 'resolved');
   // mensagem longa: é mais que uma resposta curta
   const longo = 'Seguimos então com o que combinamos na reunião de ontem, incluindo os prazos de cada etapa do processo';
   assert.equal(run([team('Combinado.', 0), say(longo, 5), ack('Obrigado', 5)]).status, 'company');
@@ -518,4 +521,14 @@ test('concordou mas pediu, perguntou, cobrou ou mudou de assunto: continua pende
 
 test('só vale como resposta à equipe: a confirmação sem mensagem da equipe antes continua pendente', () => {
   assert.equal(run([client('Agendado, as dúvidas serão sobre o banco de horas', 0)]).status, 'company');
+});
+
+test('"Por nada" depois da equipe: cortesia (resposta curta); "Por nada ainda chegou" e "Bom dia" continuam pendentes', () => {
+  assert.equal(run([team('Recebido, agradeço pelo envio.', 0), say('por nada', 5)]).status, 'resolved');
+  assert.equal(run([team('Recebido, agradeço pelo envio.', 0), say('Bom dia', 5)]).status, 'company');
+  assert.equal(run([team('Recebido, agradeço pelo envio.', 0), say('Qual o prazo', 5)]).status, 'company');
+  // marcada como "Era pedido": volta a ser pendência
+  const r = classifyFollowup([team('Recebido, agradeço pelo envio.', 0), say('por nada', 5)], { ...opts, notCourtesy: ['por nada'] });
+  assert.equal(r.status, 'company');
+  assert.match(r.why ?? '', /não foi reconhecida/);
 });
