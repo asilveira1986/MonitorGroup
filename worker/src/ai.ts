@@ -10,7 +10,8 @@ import { logger } from './logger.js';
 const MODEL = process.env.CLAUDE_MODEL || 'claude-opus-5-5';
 
 let client: Anthropic | null = null;
-const getClient = () => {
+/** Cliente da API (compartilhado com a análise da conversa); null sem ANTHROPIC_API_KEY. */
+export const getClient = () => {
   if (!process.env.ANTHROPIC_API_KEY) return null;
   client ??= new Anthropic();
   return client;
