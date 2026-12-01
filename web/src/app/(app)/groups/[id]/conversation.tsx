@@ -361,6 +361,8 @@ export function Conversation({
           });
         },
       ),
+    // reconectou, voltou à aba ou a internet voltou: busca de novo as mensagens do grupo
+    { onResync: () => router.refresh() }
   );
 
   const markViewed = useCallback(

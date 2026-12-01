@@ -319,7 +319,8 @@ begin
   (192, 'Reenvio com o nome do responsável (0201)', exists (select 1 from pg_proc where proname = 'resend_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%v_user%')),
   (193, 'Trava de mensagem privada repetida (0202)', exists (select 1 from pg_proc where proname = 'send_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%p_allow_duplicate%')),
   (194, 'Medição do atraso no envio (0203)', to_regprocedure('public.private_send_timing_stats(integer)') is not null),
-  (195, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (195, 'Registro das quedas do tempo real (0204)', to_regprocedure('public.realtime_client_log_stats(integer)') is not null),
+  (196, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -328,7 +329,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -10780,6 +10781,66 @@ grant execute on function public.private_send_timing_stats(integer) to authentic
 $mig0203$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0204_realtime_client_log.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0204', $mig0204$
+-- Registro das quedas do tempo real vistas pelo navegador (a tela reconecta sozinha; aqui fica o que aconteceu).
+create table if not exists public.realtime_client_log (
+  id         bigserial primary key,
+  company_id uuid not null default public.current_company_id(),
+  user_id    uuid default auth.uid(),
+  channel    text not null,
+  event      text not null check (event in ('error', 'timeout', 'closed', 'stale', 'recovered', 'resync_visible', 'resync_online')),
+  detail     text,
+  down_ms    integer,
+  created_at timestamptz not null default now()
+);
+create index if not exists realtime_client_log_idx on public.realtime_client_log (company_id, created_at desc);
+alter table public.realtime_client_log enable row level security; -- sem políticas: só as funções abaixo mexem
+
+create or replace function public.log_realtime_event(p_channel text, p_event text, p_detail text default null, p_down_ms integer default null)
+returns void
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if auth.uid() is null or p_event not in ('error', 'timeout', 'closed', 'stale', 'recovered', 'resync_visible', 'resync_online') then
+    return;
+  end if;
+  insert into public.realtime_client_log (company_id, user_id, channel, event, detail, down_ms)
+  values (public.current_company_id(), auth.uid(), left(p_channel, 80), p_event, left(p_detail, 200), least(p_down_ms, 86400000));
+  -- limpeza: guarda 14 dias (de vez em quando, no próprio registro)
+  if random() < 0.01 then
+    delete from public.realtime_client_log where created_at < now() - interval '14 days';
+  end if;
+end;
+$$;
+revoke all on function public.log_realtime_event(text, text, text, integer) from public, anon;
+grant execute on function public.log_realtime_event(text, text, text, integer) to authenticated;
+
+-- resumo por tipo de evento e canal nas últimas p_hours horas (só administradores)
+create or replace function public.realtime_client_log_stats(p_hours integer default 24)
+returns table (event text, channel text, n integer, users integer, avg_down_ms integer, max_down_ms integer)
+language plpgsql stable security definer set search_path = public
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Só administradores veem o registro.' using errcode = '42501';
+  end if;
+  return query
+  select l.event, l.channel, count(*)::integer, count(distinct l.user_id)::integer,
+         round(avg(l.down_ms))::integer, max(l.down_ms)::integer
+    from public.realtime_client_log l
+   where l.company_id = public.current_company_id()
+     and l.created_at >= now() - make_interval(hours => greatest(p_hours, 1))
+   group by l.event, l.channel
+   order by count(*) desc
+   limit 40;
+end;
+$$;
+revoke all on function public.realtime_client_log_stats(integer) from public, anon;
+grant execute on function public.realtime_client_log_stats(integer) to authenticated;
+$mig0204$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -11042,6 +11103,7 @@ from (values
   (192, 'Reenvio com o nome do responsável (0201)', exists (select 1 from pg_proc where proname = 'resend_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%v_user%')),
   (193, 'Trava de mensagem privada repetida (0202)', exists (select 1 from pg_proc where proname = 'send_private_message' and pronamespace = 'public'::regnamespace and prosrc like '%p_allow_duplicate%')),
   (194, 'Medição do atraso no envio (0203)', to_regprocedure('public.private_send_timing_stats(integer)') is not null),
-  (195, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (195, 'Registro das quedas do tempo real (0204)', to_regprocedure('public.realtime_client_log_stats(integer)') is not null),
+  (196, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

@@ -71,6 +71,7 @@ export function RealtimeListener() {
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'app_settings' }, refresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'holidays' }, refresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'demands' }, refresh),
+    { onResync: refresh },
   );
 
   return null;
