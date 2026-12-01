@@ -1,6 +1,8 @@
 import { Card, CardHeader } from '@/components/ui';
+import { summarizeTabReturns, type RealtimeLogRow } from '@/lib/realtime-log-summary';
 
-export type RealtimeLogRow = { event: string; channel: string; n: number; users: number; avg_down_ms: number | null; max_down_ms: number | null };
+export type { RealtimeLogRow };
+
 
 const EVENT_LABEL: Record<string, string> = {
   error: 'Erro no canal',
@@ -8,21 +10,25 @@ const EVENT_LABEL: Record<string, string> = {
   closed: 'Canal fechado',
   stale: 'Canal parado sem avisar',
   recovered: 'Voltou sozinho',
-  resync_visible: 'Voltou à aba e buscou o que faltava',
   resync_online: 'Internet voltou e buscou o que faltava',
 };
-const secs = (ms: number | null) => (ms === null ? '-' : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+const secs = (ms: number | null) => (ms === null ? '-' : ms < 1000 ? `${ms} ms` : ms < 120_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 60_000)} min`);
 
-/** Quedas do tempo real vistas pelos navegadores nas últimas 24 horas (0204): quantas, em quais telas e quanto tempo ficaram fora. */
+/**
+ * Quedas do tempo real vistas pelos navegadores nas últimas 24 horas (0204): quantas, em quais telas e quanto tempo ficaram fora.
+ * Voltar para a aba do sistema não é queda: aparece à parte, só como informação.
+ */
 export function RealtimeLog({ rows }: { rows: RealtimeLogRow[] }) {
+  const drops = rows.filter((r) => r.event !== 'resync_visible');
+  const returns = summarizeTabReturns(rows);
   return (
     <Card>
       <CardHeader
         title="Conexão do tempo real"
         description="Quando o aviso automático de mensagens cai nos navegadores da equipe (últimas 24 horas). A tela reconecta sozinha e busca o que perdeu; aqui fica o registro."
       />
-      <div className="p-4 sm:p-5">
-        {rows.length === 0 ? (
+      <div className="space-y-4 p-4 sm:p-5">
+        {drops.length === 0 ? (
           <p className="rounded-lg bg-surface-2/60 px-3 py-2 text-sm text-ink-2">Nenhuma queda registrada nas últimas 24 horas.</p>
         ) : (
           <div className="overflow-x-auto">
@@ -38,7 +44,7 @@ export function RealtimeLog({ rows }: { rows: RealtimeLogRow[] }) {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
+                {drops.map((r) => (
                   <tr key={`${r.event}|${r.channel}`} className="border-t border-line">
                     <td className="py-2 pr-3">{EVENT_LABEL[r.event] ?? r.event}</td>
                     <td className="px-3 py-2 font-mono text-xs text-ink-2">{r.channel}</td>
@@ -51,6 +57,15 @@ export function RealtimeLog({ rows }: { rows: RealtimeLogRow[] }) {
               </tbody>
             </table>
           </div>
+        )}
+        {drops.length > 0 && (
+          <p className="text-xs text-muted">Sem tempo (-): o navegador não informou quanto durou a queda. “Voltou sozinho” traz o tempo que o canal ficou fora do ar.</p>
+        )}
+        {returns && (
+          <p className="rounded-lg bg-surface-2/60 px-3 py-2 text-xs text-ink-2">
+            <span className="font-medium text-ink">Voltas à aba (não são quedas):</span> {returns.people} pessoa{returns.people === 1 ? '' : 's'} voltaram à aba do sistema cerca de{' '}
+            {returns.returns} vezes; ficaram fora da aba em média {secs(returns.avgAwayMs)} (máximo {secs(returns.maxAwayMs)}). Ao voltar, a tela busca o que perdeu.
+          </p>
         )}
       </div>
     </Card>
