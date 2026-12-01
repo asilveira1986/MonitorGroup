@@ -83,20 +83,20 @@ test('parseScreenAccess: só entradas booleanas de telas configuráveis', () => 
 test('screenAccessOverrides: guarda só o que difere do padrão da pessoa; tudo igual volta ao padrão', () => {
   // atendente: padrão vê tudo que não é fixo
   const all = Object.fromEntries(EDITABLE_SCREENS.map((s) => [s.href, true]));
-  // (Grupos, Acompanhamento e Painel de privadas: o atendente não tem por padrão, então marcar é liberar)
-  const base = { ...all, '/groups': false, '/acompanhamento': false, '/private-panel': false };
+  // (Grupos e Acompanhamento: o atendente não tem por padrão, então marcar é liberar)
+  const base = { ...all, '/groups': false, '/acompanhamento': false };
   assert.equal(screenAccessOverrides(base, agent, {}), null);
-  // administrador: Grupos e Acompanhamento sempre ligados, nada a guardar (o Painel de privadas ele não tem por padrão)
+  // administrador: Grupos e Acompanhamento sempre ligados, nada a guardar
   assert.equal(screenAccessOverrides({ ...base, '/groups': true, '/acompanhamento': true }, admin, {}), null);
   // (atendente não tem Grupos nem Acompanhamento por padrão: marcá-los é uma liberação)
-  assert.deepEqual(screenAccessOverrides({ ...all, '/alerts': false }, agent, {}), { '/alerts': false, '/groups': true, '/acompanhamento': true, '/private-panel': true });
+  assert.deepEqual(screenAccessOverrides({ ...all, '/alerts': false }, agent, {}), { '/alerts': false, '/groups': true, '/acompanhamento': true });
   assert.deepEqual(screenAccessOverrides({ ...base, '/alerts': false }, agent, {}), { '/alerts': false });
   // só ver painéis: marcar Relatórios libera só ele
   const none = Object.fromEntries(EDITABLE_SCREENS.map((s) => [s.href, false]));
-  // (conversas privadas e contatos seguem as próprias regras: o padrão é liberado, então ficam marcadas)
-  assert.deepEqual(screenAccessOverrides({ ...none, '/dashboard': true, '/panel': true, '/private': true, '/contacts': true, '/reports': true }, viewer, {}), { '/reports': true });
+  // (conversas privadas, painel de privadas e contatos seguem as próprias regras: o padrão é liberado, então ficam marcadas)
+  assert.deepEqual(screenAccessOverrides({ ...none, '/dashboard': true, '/panel': true, '/private': true, '/private-panel': true, '/contacts': true, '/reports': true }, viewer, {}), { '/reports': true });
   // desmarcar uma dessas é um bloqueio pessoal
-  assert.deepEqual(screenAccessOverrides({ ...none, '/dashboard': true, '/panel': true, '/private': false, '/contacts': true }, viewer, {}), { '/private': false });
+  assert.deepEqual(screenAccessOverrides({ ...none, '/dashboard': true, '/panel': true, '/private': false, '/private-panel': true, '/contacts': true }, viewer, {}), { '/private': false });
   // tela desconhecida ou valor que não é booleano é ignorado
   assert.equal(screenAccessOverrides({ '/inexistente': true, '/alerts': 'x' as unknown as boolean }, agent, {}), null);
 });
@@ -120,25 +120,23 @@ test('toda tela do menu lateral está na lista de telas', () => {
   }
 });
 
-test('Painel de privadas: desligado para todos (só o administrador da plataforma tem), e o administrador libera pessoa a pessoa', () => {
-  // sem liberação, nem o administrador da empresa tem
-  assert.equal(canAccessScreen('/private-panel', admin, {}), false);
-  assert.equal(canAccessScreen('/private-panel', agent, {}), false);
-  assert.equal(canAccessScreen('/private-panel', viewer, {}), false);
-  // o administrador da plataforma sempre tem, mesmo com escolha em contrário
+test('Painel de privadas: liberado para todos por padrão, e o administrador bloqueia pessoa a pessoa', () => {
+  // sem escolha pessoal, todos têm: administrador, atendente, só ver painéis e administrador da plataforma
+  assert.equal(canAccessScreen('/private-panel', admin, {}), true);
+  assert.equal(canAccessScreen('/private-panel', agent, {}), true);
+  assert.equal(canAccessScreen('/private-panel', viewer, {}), true);
   assert.equal(canAccessScreen('/private-panel', platform, {}), true);
-  assert.equal(canAccessScreen('/private-panel', { ...platform, screenAccess: { '/private-panel': false } }, {}), true);
-  // liberado para uma pessoa
-  assert.equal(canAccessScreen('/private-panel', { ...agent, screenAccess: { '/private-panel': true } }, {}), true);
-  assert.equal(canAccessScreen('/private-panel', { ...admin, screenAccess: { '/private-panel': true } }, {}), true);
+  // bloqueado para uma pessoa
   assert.equal(canAccessScreen('/private-panel', { ...agent, screenAccess: { '/private-panel': false } }, {}), false);
+  assert.equal(canAccessScreen('/private-panel', { ...admin, screenAccess: { '/private-panel': false } }, {}), false);
+  // escolha de liberar (de quando era desligado por padrão) continua valendo
+  assert.equal(canAccessScreen('/private-panel', { ...agent, screenAccess: { '/private-panel': true } }, {}), true);
+  // aparece no menu de todos, e some só de quem foi bloqueado
+  assert.ok(!hiddenScreens(agent, {}).includes('/private-panel'));
+  assert.ok(hiddenScreens({ ...agent, screenAccess: { '/private-panel': false } }, {}).includes('/private-panel'));
+  // a escolha guardada é só o que difere do padrão: bloquear guarda, liberar não guarda nada
+  assert.deepEqual(screenAccessOverrides({ '/private-panel': false }, agent, {}), { '/private-panel': false });
+  assert.equal(screenAccessOverrides({ '/private-panel': true }, agent, {}), null);
   // as outras telas de Conversas não mudam
   assert.equal(canAccessScreen('/private', agent, {}), true);
-  // some do menu de quem não recebeu
-  assert.ok(hiddenScreens(agent, {}).includes('/private-panel'));
-  assert.ok(!hiddenScreens({ ...agent, screenAccess: { '/private-panel': true } }, {}).includes('/private-panel'));
-  // a escolha guardada: só o que difere do padrão (liberação), e nada para o administrador da plataforma
-  assert.deepEqual(screenAccessOverrides({ '/private-panel': true }, agent, {}), { '/private-panel': true });
-  assert.equal(screenAccessOverrides({ '/private-panel': false }, agent, {}), null);
-  assert.equal(screenAccessOverrides({ '/private-panel': false }, platform, {}), null);
 });
