@@ -119,7 +119,10 @@ type Reaction = {
   emoji: string;
 };
 
-/** Reações embaixo da mensagem, como no WhatsApp: um selo por emoji, com quem reagiu ao passar o mouse. */
+/**
+ * Reações embaixo da mensagem, como no WhatsApp: um selo por emoji. Ao passar o mouse (ou focar) abre a lista de quem reagiu, com o
+ * nome, o telefone e se é da equipe ou cliente (a reação da equipe conta como resposta).
+ */
 function Reactions({ list, alignEnd }: { list: Reaction[]; alignEnd: boolean }) {
   const byEmoji = new Map<string, Reaction[]>();
   for (const r of list) byEmoji.set(r.emoji, [...(byEmoji.get(r.emoji) ?? []), r]);
@@ -129,12 +132,36 @@ function Reactions({ list, alignEnd }: { list: Reaction[]; alignEnd: boolean }) 
       {[...byEmoji].map(([emoji, rs]) => (
         <span
           key={emoji}
-          title={rs.map(who).join(', ')}
-          className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-1.5 py-0.5 text-xs shadow-sm"
+          tabIndex={0}
+          className="group relative inline-flex items-center gap-1 rounded-full border border-line bg-surface px-1.5 py-0.5 text-xs shadow-sm outline-none focus-visible:border-brand-line"
         >
           <span aria-hidden>{emoji}</span>
           {rs.length > 1 && <span className="tabular text-[9px] font-semibold text-ink-2">{rs.length}</span>}
           <span className="sr-only">{`${emoji} de ${rs.map(who).join(', ')}`}</span>
+          {/* quem reagiu: abre na hora ao passar o mouse (a dica nativa do navegador demora) */}
+          <span
+            role="tooltip"
+            className={cn(
+              'pointer-events-none absolute bottom-full z-30 mb-1 hidden w-max max-w-[17rem] rounded-lg border border-line bg-surface px-2.5 py-1.5 text-left text-[11px] text-ink shadow-lg group-hover:block group-focus-visible:block',
+              alignEnd ? 'right-0' : 'left-0',
+            )}
+          >
+            <span className="mb-0.5 block text-[10px] font-semibold text-muted">
+              {emoji} {rs.length === 1 ? 'reagiu' : `${rs.length} reações`}
+            </span>
+            {rs.map((r) => {
+              const name = r.reactor_name || formatPhone(r.reactor_phone);
+              return (
+                <span key={r.id} className="flex items-center gap-1.5 whitespace-nowrap py-px">
+                  <span className="font-medium">{name || (r.from_team ? 'Equipe' : 'Cliente')}</span>
+                  {name && r.reactor_name && r.reactor_phone && <span className="text-muted">{formatPhone(r.reactor_phone)}</span>}
+                  <span className={cn('rounded-full px-1.5 text-[9px] font-semibold', r.from_team ? 'bg-brand-soft text-brand-text' : 'bg-surface-2 text-ink-2')}>
+                    {r.from_team ? 'Equipe' : 'Cliente'}
+                  </span>
+                </span>
+              );
+            })}
+          </span>
         </span>
       ))}
     </div>
