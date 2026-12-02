@@ -11,6 +11,7 @@ import { createClient } from '@/lib/supabase/client';
 import { ChatSearch, type SearchHit } from '@/components/chat-search';
 import type { Message, OutgoingMessage } from '@/lib/types';
 import { mergeQueue } from '@/lib/group-queue';
+import { canResend } from '@/lib/can-resend';
 import { keepNewerMessage } from '@/lib/keep-newer-message';
 import { Composer, OutgoingBubble, type ReplyConfig } from './composer';
 import Link from 'next/link';
@@ -95,8 +96,8 @@ function Ticks({ status, receipts, recipients, nameOf, onResend }: { status: num
       <span className="inline-flex items-center gap-1 text-[9px] font-semibold text-critical-ink" title="O WhatsApp recusou esta mensagem e ela não chegou ao grupo. Envie de novo.">
         <AlertCircle className="h-3.5 w-3.5" aria-hidden /> Não entregue
         {onResend && (
-          <button type="button" onClick={onResend} className="inline-flex items-center gap-0.5 rounded-md border border-critical/40 bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-critical-ink hover:bg-critical/10">
-            <RotateCcw className="h-3 w-3" aria-hidden /> Reenviar
+          <button type="button" onClick={onResend} className="inline-flex items-center gap-0.5 text-[10px] font-medium text-muted underline decoration-dotted underline-offset-2 hover:text-ink">
+            <RotateCcw className="h-2.5 w-2.5" aria-hidden /> reenviar
           </button>
         )}
       </span>
@@ -918,7 +919,7 @@ export function Conversation({
                         receipts={receiptsOf.get(m.id) ?? []}
                         recipients={participantsCount - 1}
                         nameOf={receiptName}
-                        onResend={() => resendMessage(m)}
+                        onResend={canResend(m.sent_at, nowTick) ? () => resendMessage(m) : undefined}
                       />
                     )}
                   </div>
