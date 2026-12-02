@@ -226,32 +226,18 @@ export function ContactDialog({
 }
 
 /**
- * Aviso antes de abrir a conversa de um contato que já tem conversa aberta sob responsabilidade de um colega. O sistema mantém uma
- * conversa por contato e número conectado: confirmar abre essa conversa (não cria outra), sem mudar o responsável.
+ * Aviso ao tentar abrir a conversa de um contato que já tem conversa aberta sob responsabilidade de um colega: não abre. Quem
+ * precisa dela pede ao responsável que transfira (botão Transferir da conversa).
  */
-function ActiveChatWarning({
-  contact,
-  owner,
-  lastAt,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  contact: string;
-  owner: string;
-  lastAt: string | null;
-  busy: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
+function ActiveChatWarning({ contact, owner, lastAt, onClose }: { contact: string; owner: string; lastAt: string | null; onClose: () => void }) {
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onCancel();
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
-  }, [onCancel]);
+  }, [onClose]);
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="alertdialog" aria-modal="true" aria-label="Conversa já aberta">
-      <div className="absolute inset-0 bg-black/40" onClick={onCancel} />
+      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
       <div className="relative w-full max-w-md rounded-t-2xl bg-surface p-5 shadow-2xl sm:rounded-2xl">
         <div className="flex items-start gap-3">
           <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-warning/20 text-warning-ink">
@@ -264,17 +250,14 @@ function ActiveChatWarning({
               {lastAt ? ` (última mensagem em ${new Date(lastAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })})` : ''}.
             </p>
             <p className="mt-2 text-sm text-ink-2">
-              O sistema mantém uma conversa por contato: se continuar, você abre essa mesma conversa, sem criar outra e sem tirar do {owner}. Combine com{' '}
-              {owner} antes de responder, para o cliente não receber duas respostas.
+              Não é possível abrir outra conversa com este contato. <strong className="text-ink">Peça ao {owner} para transferir a conversa para você</strong> (botão
+              Transferir dentro da conversa); depois ela aparece em Meus atendimentos.
             </p>
           </div>
         </div>
-        <div className="mt-5 flex justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={onCancel}>
-            Cancelar
-          </Button>
-          <Button type="button" onClick={onConfirm} disabled={busy}>
-            <MessageCircle className="h-4 w-4" /> Abrir mesmo assim
+        <div className="mt-5 flex justify-end">
+          <Button type="button" onClick={onClose}>
+            Entendi
           </Button>
         </div>
       </div>
@@ -296,7 +279,7 @@ export function ContactsBook({ tags, me }: { tags: CustomerTag[]; me: string }) 
   // conversas abertas (não finalizadas) e quem é o responsável de cada uma: para mostrar na lista e avisar antes de abrir a de um colega
   const [activeChats, setActiveChats] = useState<ActiveChat[]>([]);
   const [agentNames, setAgentNames] = useState<Map<string, string>>(new Map());
-  // contato cuja conversa aberta é de um colega: pede confirmação antes de abrir
+  // contato cuja conversa aberta é de um colega: mostra o aviso, não abre
   const [warn, setWarn] = useState<{ contact: Contact; chat: ActiveChat } | null>(null);
 
   useEffect(() => {
@@ -353,7 +336,7 @@ export function ContactsBook({ tags, me }: { tags: CustomerTag[]; me: string }) 
       if (!res.ok) return void toast.error(res.error);
       router.push(`/private?c=${res.data!.id}`);
     });
-  // conversa aberta de um colega: avisa e pede confirmação antes de abrir; as demais abrem direto
+  // conversa aberta de um colega: só avisa (pedir ao responsável que transfira), não abre; as demais abrem direto
   const talk = (c: Contact) => {
     const chat = activeChatOf(c, activeIndex);
     if (chat && belongsToColleague(chat, me)) return void setWarn({ contact: c, chat });
@@ -506,13 +489,7 @@ export function ContactsBook({ tags, me }: { tags: CustomerTag[]; me: string }) 
           contact={titleOf(warn.contact)}
           owner={agentNames.get(warn.chat.assigned_to ?? '') ?? 'outro usuário'}
           lastAt={warn.chat.last_message_at}
-          busy={pending}
-          onCancel={() => setWarn(null)}
-          onConfirm={() => {
-            const c = warn.contact;
-            setWarn(null);
-            open(c);
-          }}
+          onClose={() => setWarn(null)}
         />
       )}
       {editing && (
