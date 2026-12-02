@@ -1,6 +1,6 @@
 'use client';
 
-import { Download, Loader2, MessageCircle, Pencil, Plus, Search, Trash2, UserPlus, X } from 'lucide-react';
+import { Download, Loader2, MessageCircle, Pencil, Plus, Search, Trash2, TriangleAlert, UserPlus, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState, useTransition } from 'react';
 import { toast } from 'sonner';
@@ -10,6 +10,7 @@ import { TagChips, type CustomerTag } from '@/components/customer-tags';
 import { createCustomerTag } from '@/app/(app)/tag-actions';
 import { AGENDA_COLORS, type AgendaColor } from '@/lib/agenda-colors';
 import { CONTACT_INITIALS, cn, formatPhone, initials } from '@/lib/format';
+import { activeChatOf, belongsToColleague, buildActiveIndex, type ActiveChat } from '@/lib/active-chat';
 import { createClient } from '@/lib/supabase/client';
 import { startPrivateChat } from '../private/actions';
 import { deleteContact, saveContact, setContactBirthday, type ContactInput } from './actions';
@@ -33,12 +34,13 @@ export type Contact = {
   /** identificador com foto de perfil guardada (0113) */
   photo?: string | null;
 };
-type Filter = 'all' | 'system' | 'whatsapp' | 'chat' | 'team';
+type Filter = 'all' | 'system' | 'whatsapp' | 'chat' | 'active' | 'team';
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'all', label: 'Todos' },
   { key: 'system', label: 'Cadastrados no sistema' },
   { key: 'whatsapp', label: 'Agenda do WhatsApp' },
   { key: 'chat', label: 'Com conversa' },
+  { key: 'active', label: 'Conversa ativa' },
   { key: 'team', label: 'Equipe' },
 ];
 const SHOW_STEP = 100;
@@ -223,8 +225,65 @@ export function ContactDialog({
   );
 }
 
+/**
+ * Aviso antes de abrir a conversa de um contato que já tem conversa aberta sob responsabilidade de um colega. O sistema mantém uma
+ * conversa por contato e número conectado: confirmar abre essa conversa (não cria outra), sem mudar o responsável.
+ */
+function ActiveChatWarning({
+  contact,
+  owner,
+  lastAt,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  contact: string;
+  owner: string;
+  lastAt: string | null;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onCancel();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [onCancel]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="alertdialog" aria-modal="true" aria-label="Conversa já aberta">
+      <div className="absolute inset-0 bg-black/40" onClick={onCancel} />
+      <div className="relative w-full max-w-md rounded-t-2xl bg-surface p-5 shadow-2xl sm:rounded-2xl">
+        <div className="flex items-start gap-3">
+          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-warning/20 text-warning-ink">
+            <TriangleAlert className="h-5 w-5" aria-hidden />
+          </span>
+          <div>
+            <h2 className="text-base font-semibold">Já existe uma conversa aberta</h2>
+            <p className="mt-1 text-sm text-ink-2">
+              <strong className="text-ink">{contact}</strong> já tem uma conversa em aberto, sob responsabilidade de <strong className="text-ink">{owner}</strong>
+              {lastAt ? ` (última mensagem em ${new Date(lastAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })})` : ''}.
+            </p>
+            <p className="mt-2 text-sm text-ink-2">
+              O sistema mantém uma conversa por contato: se continuar, você abre essa mesma conversa, sem criar outra e sem tirar do {owner}. Combine com{' '}
+              {owner} antes de responder, para o cliente não receber duas respostas.
+            </p>
+          </div>
+        </div>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onCancel}>
+            Cancelar
+          </Button>
+          <Button type="button" onClick={onConfirm} disabled={busy}>
+            <MessageCircle className="h-4 w-4" /> Abrir mesmo assim
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Lista de contatos com busca, filtros e as ações (novo, editar, conversar, excluir, exportar). */
-export function ContactsBook({ tags }: { tags: CustomerTag[] }) {
+export function ContactsBook({ tags, me }: { tags: CustomerTag[]; me: string }) {
   const router = useRouter();
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -234,6 +293,11 @@ export function ContactsBook({ tags }: { tags: CustomerTag[] }) {
   const [editing, setEditing] = useState<Contact | 'new' | null>(null);
   const [reload, setReload] = useState(0);
   const [pending, start] = useTransition();
+  // conversas abertas (não finalizadas) e quem é o responsável de cada uma: para mostrar na lista e avisar antes de abrir a de um colega
+  const [activeChats, setActiveChats] = useState<ActiveChat[]>([]);
+  const [agentNames, setAgentNames] = useState<Map<string, string>>(new Map());
+  // contato cuja conversa aberta é de um colega: pede confirmação antes de abrir
+  const [warn, setWarn] = useState<{ contact: Contact; chat: ActiveChat } | null>(null);
 
   useEffect(() => {
     const term = q.trim();
@@ -252,6 +316,20 @@ export function ContactsBook({ tags }: { tags: CustomerTag[] }) {
     return () => clearTimeout(timer);
   }, [q, reload]);
   const refresh = useCallback(() => setReload((n) => n + 1), []);
+  useEffect(() => {
+    const supabase = createClient();
+    void Promise.all([
+      supabase.from('private_chats').select('id, jid, phone, assigned_to, last_message_at').is('closed_at', null).limit(5000),
+      supabase.rpc('private_chat_agents'),
+    ]).then(([chats, agents]) => {
+      if (chats.error) return; // sem acesso: a lista segue sem a marca de conversa ativa
+      setActiveChats((chats.data ?? []) as ActiveChat[]);
+      setAgentNames(new Map(((agents.data ?? []) as { id: string; name: string }[]).map((a) => [a.id, a.name])));
+    });
+  }, [reload]);
+  const activeIndex = useMemo(() => buildActiveIndex(activeChats), [activeChats]);
+  const ownerLabel = (chat: ActiveChat) =>
+    !chat.assigned_to ? 'aguardando atendimento' : chat.assigned_to === me ? 'com você' : `com ${agentNames.get(chat.assigned_to) ?? 'outro usuário'}`;
 
   const list = useMemo(
     () =>
@@ -261,19 +339,26 @@ export function ContactsBook({ tags }: { tags: CustomerTag[] }) {
             (filter === 'system' && c.id) ||
             (filter === 'whatsapp' && c.saved) ||
             (filter === 'chat' && c.chat) ||
+            (filter === 'active' && activeChatOf(c, activeIndex)) ||
             (filter === 'team' && c.team)) &&
           (!tag || c.tags?.includes(tag)),
       ),
-    [contacts, filter, tag],
+    [contacts, filter, tag, activeIndex],
   );
 
-  const talk = (c: Contact) =>
+  const open = (c: Contact) =>
     start(async () => {
-      // sempre pelo banco: a conversa de outro usuário avisa com quem está (0114)
+      // sempre pelo banco: reaproveita a conversa que o contato já tem (uma por contato e número conectado)
       const res = await startPrivateChat(c.jid.startsWith('contact:') ? { phone: c.phone ?? '', name: c.name ?? undefined } : { jid: c.jid, name: c.name ?? c.notify ?? undefined });
       if (!res.ok) return void toast.error(res.error);
       router.push(`/private?c=${res.data!.id}`);
     });
+  // conversa aberta de um colega: avisa e pede confirmação antes de abrir; as demais abrem direto
+  const talk = (c: Contact) => {
+    const chat = activeChatOf(c, activeIndex);
+    if (chat && belongsToColleague(chat, me)) return void setWarn({ contact: c, chat });
+    open(c);
+  };
   const remove = (c: Contact) => {
     if (!c.id || !confirm(`Excluir o cadastro de "${titleOf(c)}"? A agenda do WhatsApp e as conversas continuam.`)) return;
     start(async () => {
@@ -364,7 +449,19 @@ export function ContactsBook({ tags }: { tags: CustomerTag[] }) {
                   <span className="flex gap-1 text-[9px]">
                     {c.id && <span className="rounded-full bg-warning/15 px-1.5 text-warning-ink" title="Cadastrado no sistema">sistema</span>}
                     {c.saved && <span className="rounded-full bg-surface-2 px-1.5 text-ink-2" title="Salvo na agenda do WhatsApp conectado">agenda</span>}
-                    {c.chat && <span className="rounded-full bg-brand-soft px-1.5 text-brand-text" title="Tem conversa no privado">conversa</span>}
+                    {(() => {
+                      const active = activeChatOf(c, activeIndex);
+                      if (active)
+                        return (
+                          <span
+                            className={cn('rounded-full px-1.5 font-semibold', belongsToColleague(active, me) ? 'bg-warning/20 text-warning-ink' : 'bg-brand-soft text-brand-text')}
+                            title={`Conversa ativa no privado, ${ownerLabel(active)}`}
+                          >
+                            conversa ativa · {ownerLabel(active)}
+                          </span>
+                        );
+                      return c.chat ? <span className="rounded-full bg-brand-soft px-1.5 text-brand-text" title="Tem conversa no privado (finalizada)">conversa</span> : null;
+                    })()}
                     {c.team && <span className="rounded-full bg-good/15 px-1.5 text-good-ink" title="Pessoa da equipe">equipe</span>}
                   </span>
                   <TagChips ids={c.tags} all={tags} size="xs" />
@@ -404,6 +501,20 @@ export function ContactsBook({ tags }: { tags: CustomerTag[] }) {
         )}
       </ul>
 
+      {warn && (
+        <ActiveChatWarning
+          contact={titleOf(warn.contact)}
+          owner={agentNames.get(warn.chat.assigned_to ?? '') ?? 'outro usuário'}
+          lastAt={warn.chat.last_message_at}
+          busy={pending}
+          onCancel={() => setWarn(null)}
+          onConfirm={() => {
+            const c = warn.contact;
+            setWarn(null);
+            open(c);
+          }}
+        />
+      )}
       {editing && (
         <ContactDialog contact={editing === 'new' ? null : editing} tags={tags} onClose={() => setEditing(null)} onSaved={refresh} />
       )}

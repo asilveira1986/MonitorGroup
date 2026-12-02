@@ -49,7 +49,7 @@ export default async function ContactsPage() {
             count={contacts ?? 0}
             named={named ?? 0}
           />
-          <ContactsBook tags={(tagRows ?? []) as CustomerTag[]} />
+          <ContactsBook tags={(tagRows ?? []) as CustomerTag[]} me={profile.id} />
         </>
       )}
     </div>
