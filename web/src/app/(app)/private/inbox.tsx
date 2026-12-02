@@ -19,6 +19,7 @@ import { PrivateFiles } from './private-files';
 import { keepNewerMessage as keepNewer } from '@/lib/keep-newer-message';
 import { isEarlyId, mergeRows } from '@/lib/early-message';
 import { canResend } from '@/lib/can-resend';
+import { matchesChat } from '@/lib/chat-search';
 import { waFormat } from '@/components/wa-text';
 import { ContactCards } from '@/components/contact-cards';
 import { assignPrivateChat, deletePrivateChat, markPrivateChatRead, markPrivateChatUnread, preparePrivateUpload, resendPrivateMessage, sendPrivateContact, sendPrivateMessage, startPrivateChat, type PrivateMedia as PrivateMediaInput } from './actions';
@@ -1168,6 +1169,22 @@ export function PrivateInbox({
       clearTimeout(t);
     };
   }, [globalOn, globalTerm, msgLimit]);
+  // pesquisa de conversas pelo nome ou telefone no banco (0213): acha também as finalizadas e as que a lista não carregou
+  const [found, setFound] = useState<PrivateChat[]>([]);
+  const nameSearchOn = globalTerm.length >= 2;
+  useEffect(() => {
+    if (!nameSearchOn) return;
+    let alive = true;
+    const t = setTimeout(async () => {
+      const { data, error } = await createClient().rpc('search_private_chats', { p_term: globalTerm, p_limit: 100 });
+      if (!alive || error) return; // sem o script 0213, vale só o que está carregado
+      setFound((data ?? []) as PrivateChat[]);
+    }, 300);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [nameSearchOn, globalTerm]);
   // finalizadas: período (por padrão os últimos 90 dias, que já vêm com a página); mais antigas são buscadas ao escolher
   const [period, setPeriod] = useState(() => ({ days: CLOSED_DEFAULT_DAYS, since: closedSince(CLOSED_DEFAULT_DAYS) }));
   const [older, setOlder] = useState<PrivateChat[]>([]);
@@ -1323,20 +1340,25 @@ export function PrivateInbox({
       ? Boolean(c.closed_at)
       : !c.closed_at && (t === 'team' || (t === 'mine' ? c.assigned_to === viewer.me : !c.assigned_to));
   const term = q.trim().toLowerCase();
-  const digits = term.replace(/\D/g, '');
   // abertas + finalizadas carregadas (as mais antigas só depois de escolher um período maior)
   const base = needsOlder ? [...chats, ...older.filter((o) => !chats.some((c) => c.id === o.id))] : chats;
   // conversas abertas pela pesquisa que não estavam na lista carregada
-  const all = pinned.length ? [...base, ...pinned.filter((p) => !base.some((c) => c.id === p.id))] : base;
+  const withPinned = pinned.length ? [...base, ...pinned.filter((p) => !base.some((c) => c.id === p.id))] : base;
+  // pesquisando: junta o que o banco achou (finalizadas e conversas que a lista não carregou)
+  const searching = q.trim().length > 0;
+  const all = searching && found.length ? [...withPinned, ...found.filter((f) => !withPinned.some((c) => c.id === f.id))] : withPinned;
   // filtro por responsável: para quem vê a equipe, nas abas que misturam responsáveis (Todos e Finalizadas)
   const showOwnerFilter = viewer.seesTeam && viewer.agents.length > 0 && (tab === 'team' || tab === 'closed');
+  // pesquisando, vale todas as abas (abertas e finalizadas): o cliente aparece onde estiver, e a etiqueta de cada conversa diz a situação.
+  // Quem não vê a equipe toda continua sem ver as conversas de colegas
+  const visibleToMe = (c: PrivateChat) => viewer.seesTeam || !c.assigned_to || c.assigned_to === viewer.me;
   const list = [...all]
-    .filter((c) => tab !== 'closed' || period.days === 0 || (c.closed_at ?? '') >= period.since)
-    .filter((c) => !term || chatTitle(c).toLowerCase().includes(term) || (digits.length >= 3 && (c.phone ?? '').includes(digits)))
+    .filter((c) => searching || tab !== 'closed' || period.days === 0 || (c.closed_at ?? '') >= period.since)
+    .filter((c) => !searching || (matchesChat(c, q) && visibleToMe(c)))
     .filter((c) => !tagFilter || (c.tags ?? []).includes(tagFilter))
     .filter((c) => !sectorFilter || (sectorFilter === 'none' ? !sectorOf(c) : sectorOf(c) === sectorFilter))
     .filter((c) => !showOwnerFilter || !ownerFilter || (ownerFilter === 'none' ? !c.assigned_to : c.assigned_to === ownerFilter))
-    .filter((c) => inTab(c, tab))
+    .filter((c) => searching || inTab(c, tab))
     .sort((a, b) => (activityOf(b) > activityOf(a) ? 1 : -1));
   const current = all.find((c) => c.id === selected) ?? null;
   // conversa aberta que não está na lista carregada (recém-criada em "Nova conversa", link de aviso, conversa antiga):
@@ -1502,6 +1524,9 @@ export function PrivateInbox({
             <li className="p-6 text-center text-sm text-muted">
               {term || tagFilter || sectorFilter || (showOwnerFilter && ownerFilter) ? 'Nenhuma conversa encontrada.' : tab === 'queue' ? 'Nenhum atendimento aguardando.' : tab === 'mine' ? 'Você não está com nenhum atendimento em andamento.' : tab === 'closed' ? (period.days === 0 ? 'Nenhum atendimento finalizado.' : `Nenhum atendimento finalizado nos últimos ${period.days} dias.`) : 'Nenhuma conversa ainda. As mensagens no privado aparecem aqui; use o botão + para iniciar uma.'}
             </li>
+          )}
+          {searching && list.length > 0 && (
+            <li className="border-b border-line bg-surface-2/60 px-3 py-1 text-[9px] text-muted">Pesquisando em todas as abas (abertas e finalizadas)</li>
           )}
           {list.map((c) => {
             const title = chatTitle(c);
