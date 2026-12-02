@@ -18,6 +18,7 @@ import {
 import { findShortcutTrigger, greeting, matchQuickReplies, renderQuickReply, type QuickReply } from '@/lib/quick-replies';
 import type { Message, OutgoingMessage } from '@/lib/types';
 import { StickerButton } from './sticker-picker';
+import { canResend } from '@/lib/can-resend';
 import { discardGroupMessage, prepareGroupAudioUpload, prepareGroupUpload, retryGroupMessage, sendGroupContact, sendGroupMessage, type GroupFile } from '../../actions';
 import { AttachMenu, type ContactToSend } from '@/components/attach-menu';
 import { useFileDrop } from '@/lib/use-file-drop';
@@ -637,16 +638,16 @@ export function OutgoingBubble({
           </>
         )}
         {/* enviado pelo worker mas a mensagem nunca voltou do WhatsApp (mais de 5 min): pode não ter chegado ao grupo */}
-        {item.status === 'sent' && item.sent_at && now !== undefined && onResend && now - new Date(item.sent_at).getTime() > 5 * 60_000 ? (
-          <div className="mt-1 flex items-center justify-end gap-1.5 text-[9px] font-semibold text-warning-ink">
+        {item.status === 'sent' && item.sent_at && now !== undefined && onResend && now - new Date(item.sent_at).getTime() > 5 * 60_000 && canResend(item.sent_at, now) ? (
+          <div className="mt-1 flex items-center justify-end gap-1.5 text-[9px] text-warning-ink">
             <Clock className="h-3 w-3" aria-hidden /> Sem confirmação do WhatsApp
             <button
               onClick={() => onResend(item.id)}
               disabled={pending}
-              className="inline-flex items-center gap-0.5 rounded-md border border-warning/40 bg-surface px-1.5 py-0.5 text-[10px] font-semibold hover:bg-warning/10 disabled:opacity-50"
+              className="inline-flex items-center gap-0.5 text-[10px] font-medium text-muted underline decoration-dotted underline-offset-2 hover:text-ink disabled:opacity-50"
               title="O WhatsApp não confirmou a chegada desta mensagem. Se o grupo não recebeu, envie de novo."
             >
-              <RotateCcw className="h-3 w-3" aria-hidden /> Reenviar
+              <RotateCcw className="h-2.5 w-2.5" aria-hidden /> reenviar
             </button>
           </div>
         ) : (

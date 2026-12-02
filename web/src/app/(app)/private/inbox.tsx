@@ -18,6 +18,7 @@ import { useRegisterGallery } from '@/lib/image-gallery';
 import { PrivateFiles } from './private-files';
 import { keepNewerMessage as keepNewer } from '@/lib/keep-newer-message';
 import { isEarlyId, mergeRows } from '@/lib/early-message';
+import { canResend } from '@/lib/can-resend';
 import { waFormat } from '@/components/wa-text';
 import { ContactCards } from '@/components/contact-cards';
 import { assignPrivateChat, deletePrivateChat, markPrivateChatRead, markPrivateChatUnread, preparePrivateUpload, resendPrivateMessage, sendPrivateContact, sendPrivateMessage, startPrivateChat, type PrivateMedia as PrivateMediaInput } from './actions';
@@ -285,10 +286,11 @@ function StatusTicks({ status, onResend, unconfirmed }: { status: number | null;
   return <Icon className={cn('h-3.5 w-3.5', status >= 4 ? 'text-sky-500' : 'text-muted')} aria-label={status >= 4 ? 'lida' : status >= 3 ? 'entregue' : 'enviada'} />;
 }
 
+/** Discreto: só um link pequeno e apagado (aparece só para mensagens dos últimos 7 dias). */
 function ResendButton({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="inline-flex items-center gap-0.5 rounded-md border border-critical/40 bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-critical-ink hover:bg-critical/10">
-      <RotateCcw className="h-3 w-3" aria-hidden /> Reenviar
+    <button type="button" onClick={onClick} className="inline-flex items-center gap-0.5 text-[10px] font-medium text-muted underline decoration-dotted underline-offset-2 hover:text-ink">
+      <RotateCcw className="h-2.5 w-2.5" aria-hidden /> reenviar
     </button>
   );
 }
@@ -954,7 +956,7 @@ function ChatView({
                         </span>
                       )}
                       <span className="tabular">{formatTime(m.sent_at, timeZone)}</span>
-                      {m.from_me && !m.deleted_at && <StatusTicks status={m.wa_status} unconfirmed={now - new Date(m.sent_at).getTime() > UNCONFIRMED_MINUTES * 60_000} onResend={() => resend({ messageId: m.id })} />}
+                      {m.from_me && !m.deleted_at && <StatusTicks status={m.wa_status} unconfirmed={now - new Date(m.sent_at).getTime() > UNCONFIRMED_MINUTES * 60_000} onResend={canResend(m.sent_at, now) ? () => resend({ messageId: m.id }) : undefined} />}
                     </p>
                   </div>
                 </div>
@@ -983,7 +985,7 @@ function ChatView({
                   {o.status === 'failed' ? (
                     <>
                       <AlertCircle className="h-3.5 w-3.5" /> {o.error ?? 'não enviada'}
-                      <ResendButton onClick={() => resend({ outgoingId: o.id })} />
+                      {canResend(o.created_at, now) && <ResendButton onClick={() => resend({ outgoingId: o.id })} />}
                     </>
                   ) : (
                     <>
