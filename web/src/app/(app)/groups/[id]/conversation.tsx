@@ -797,14 +797,8 @@ export function Conversation({
                           key: 'forward',
                           label: 'Encaminhar',
                           icon: <Forward />,
-                          title: 'Encaminhar para um grupo ou conversa privada',
-                          onClick: () => setShare({ mode: 'forward', source: forwardSource }),
-                        });
-                        items.push({
-                          key: 'select',
-                          label: 'Selecionar várias',
-                          icon: <Check />,
-                          title: 'Marcar várias mensagens para encaminhar de uma vez',
+                          title: 'Encaminhar para um grupo ou conversa privada (dá para marcar várias mensagens)',
+                          // já abre a seleção, com esta mensagem marcada
                           onClick: () => setSelected(new Map([[m.id, forwardSource]])),
                         });
                       }

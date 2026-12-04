@@ -925,8 +925,8 @@ function ChatView({
                           myReaction={(reactionsOf.get(m.id) ?? []).find((r) => r.from_me)?.emoji ?? null}
                           onEdit={() => setEditing(m.id)}
                           onReply={() => setReplyTo(m)}
-                          onForward={() => setShare({ mode: 'forward', source: forwardSource })}
-                          onSelect={() => setSelected(new Map([[m.id, forwardSource]]))}
+                          // "Encaminhar" já abre a seleção, com esta mensagem marcada: dá para marcar outras
+                          onForward={() => setSelected(new Map([[m.id, forwardSource]]))}
                           onReplyGroup={() =>
                             setShare({ mode: 'reply-group', source: { kind: 'private', id: m.id, author: m.from_me ? 'Você' : title, preview: m.body || TYPE_LABEL[m.message_type] || m.message_type } })
                           }
