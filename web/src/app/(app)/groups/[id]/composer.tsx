@@ -3,6 +3,7 @@
 import { AlertCircle, Check, CheckCircle2, Clock, Loader2, Lock, Mic, Paperclip, RotateCcw, SendHorizontal, Trash2, X, Zap } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useMemo, useRef, useState, useTransition, type ReactNode } from 'react';
+import { useAutoGrow } from '@/lib/use-auto-grow';
 import { toast } from 'sonner';
 import { VoiceRecorder, type VoiceClip } from '@/components/voice-recorder';
 import { cn, formatPhone } from '@/lib/format';
@@ -75,6 +76,7 @@ export function Composer({
     void track.watch(row.id);
   };
   const ref = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(ref, text);
   // mensagens rápidas: "\" + atalho antes do cursor abre a lista
   const [trigger, setTrigger] = useState<{ start: number; query: string } | null>(null);
   const [active, setActive] = useState(0);
@@ -522,7 +524,7 @@ export function Composer({
                   send();
                 }
               }}
-              rows={Math.min(6, Math.max(1, text.split('\n').length))}
+              rows={1}
               placeholder={files.length ? 'Legenda (opcional)' : 'Mensagem para o grupo…'}
               aria-label="Mensagem para o grupo"
               disabled={pending}
