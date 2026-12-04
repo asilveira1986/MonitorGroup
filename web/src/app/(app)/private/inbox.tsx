@@ -34,6 +34,7 @@ import {
   type PrivateReaction,
 } from './message-tools';
 import { TagChips, TagEditor, type CustomerTag } from '@/components/customer-tags';
+import { SelectBar, SelectBox } from '@/components/message-select';
 import { ShareDialog, type ShareMode, type ShareSource } from '@/components/share-dialog';
 import { OwnerControl, type ChatAgent } from './owner-control';
 import { SaveContactButton } from './save-contact';
@@ -576,7 +577,9 @@ function ChatView({
   const [recording, setRecording] = useState(false);
   const [replyTo, setReplyTo] = useState<PrivateMessage | null>(null);
   // encaminhar / responder num grupo (0105)
-  const [share, setShare] = useState<{ source: ShareSource; mode: ShareMode } | null>(null);
+  const [share, setShare] = useState<{ source: ShareSource; sources?: ShareSource[]; mode: ShareMode } | null>(null);
+  // modo "Selecionar": várias mensagens para encaminhar de uma vez (null = fora do modo)
+  const [selected, setSelected] = useState<Map<string, ShareSource> | null>(null);
   const addFiles = (list: ArrayLike<File> | null | undefined) => {
     const picked = Array.from(list ?? []);
     if (!picked.length) return;
@@ -893,10 +896,21 @@ function ChatView({
               );
             }
             const m = item.m;
+            const forwardSource: ShareSource = { kind: 'private', id: m.id, author: m.from_me ? 'Você' : title, preview: m.body || TYPE_LABEL[m.message_type] || m.message_type };
+            const toggleSelected = () =>
+              setSelected((prev) => {
+                const next = new Map(prev ?? []);
+                if (next.has(m.id)) next.delete(m.id);
+                else next.set(m.id, forwardSource);
+                return next;
+              });
             return (
               <div key={m.id}>
                 {dayChip}
                 <div className={cn('flex', m.from_me ? 'justify-end' : 'justify-start')}>
+                  {selected && !m.deleted_at && !isEarlyId(m.id) && (
+                    <SelectBox checked={selected.has(m.id)} onToggle={toggleSelected} label="Selecionar mensagem" />
+                  )}
                   <div
                     id={`msg-${m.id}`}
                     className={cn(
@@ -911,9 +925,8 @@ function ChatView({
                           myReaction={(reactionsOf.get(m.id) ?? []).find((r) => r.from_me)?.emoji ?? null}
                           onEdit={() => setEditing(m.id)}
                           onReply={() => setReplyTo(m)}
-                          onForward={() =>
-                            setShare({ mode: 'forward', source: { kind: 'private', id: m.id, author: m.from_me ? 'Você' : title, preview: m.body || TYPE_LABEL[m.message_type] || m.message_type } })
-                          }
+                          onForward={() => setShare({ mode: 'forward', source: forwardSource })}
+                          onSelect={() => setSelected(new Map([[m.id, forwardSource]]))}
                           onReplyGroup={() =>
                             setShare({ mode: 'reply-group', source: { kind: 'private', id: m.id, author: m.from_me ? 'Você' : title, preview: m.body || TYPE_LABEL[m.message_type] || m.message_type } })
                           }
@@ -1053,6 +1066,16 @@ function ChatView({
             {assuming && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Assumir
           </Button>
         </div>
+      ) : selected ? (
+        <SelectBar
+          count={selected.size}
+          onCancel={() => setSelected(null)}
+          onForward={() => {
+            const order = new Map(timeline.flatMap((t, i) => (t.kind === 'event' ? [] : [[t.m.id, i] as const])));
+            const list = [...selected.values()].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+            setShare({ mode: 'forward', source: list[0], sources: list });
+          }}
+        />
       ) : (
       <form
         className="flex items-end gap-2 border-t border-line p-3"
@@ -1106,7 +1129,17 @@ function ChatView({
         )}
       </form>
       )}
-      {share && <ShareDialog source={share.source} mode={share.mode} canPrivate canGroup onClose={() => setShare(null)} />}
+      {share && (
+        <ShareDialog
+          source={share.source}
+          sources={share.sources}
+          mode={share.mode}
+          canPrivate
+          canGroup
+          onClose={() => setShare(null)}
+          onDone={() => setSelected(null)}
+        />
+      )}
     </div>
   );
 }

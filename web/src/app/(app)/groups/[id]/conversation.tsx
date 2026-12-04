@@ -23,6 +23,7 @@ import { useRegisterGallery } from '@/lib/image-gallery';
 import { MessageMedia } from './message-media';
 import { MessageEditor, MessageMenu, type MessageMenuItem } from './message-menu';
 import { startPrivateChat } from '../../private/actions';
+import { SelectBar, SelectBox } from '@/components/message-select';
 import { ShareDialog, type ShareMode, type ShareSource } from '@/components/share-dialog';
 import { useRealtime } from '@/lib/use-realtime';
 import { waFormat } from '@/components/wa-text';
@@ -264,7 +265,9 @@ export function Conversation({
   const [demandFrom, setDemandFrom] = useState<Message | null>(null);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   // encaminhar / responder no privado (0105)
-  const [share, setShare] = useState<{ source: ShareSource; mode: ShareMode } | null>(null);
+  const [share, setShare] = useState<{ source: ShareSource; sources?: ShareSource[]; mode: ShareMode } | null>(null);
+  // modo "Selecionar": várias mensagens para encaminhar de uma vez (null = fora do modo)
+  const [selected, setSelected] = useState<Map<string, ShareSource> | null>(null);
   const upsertOut = useCallback((row: OutgoingMessage) => setLocalOut((prev) => new Map(prev).set(row.id, row)), []);
   const dropOut = useCallback((id: string) => setLocalOut((prev) => (prev.has(id) ? new Map([...prev].filter(([k]) => k !== id)) : prev)), []);
   // acompanha o envio até sair: consulta a fila (leitura rápida) em vez de esperar o aviso em tempo real ou recarregar a página.
@@ -708,6 +711,20 @@ export function Conversation({
             : name || formatPhone(phone) || (m.from_me ? 'Número conectado' : unknownSender ? 'Remetente não identificado' : 'Cliente');
           // cliente: nome e telefone juntos (o telefone só some quando já é o próprio nome)
           const showPhone = !m.from_me && phone && name && name.replace(/\D/g, '') !== phone;
+          const canForward = !m.deleted_at && !removed && (reply.enabled || canPrivate);
+          const forwardSource: ShareSource = {
+            kind: 'group',
+            id: m.id,
+            author: sender,
+            preview: withoutSignature(m.body, m.from_me ? m.sender_name : null) || (TYPE_LABEL[m.message_type] ?? m.message_type),
+          };
+          const toggleSelected = () =>
+            setSelected((prev) => {
+              const next = new Map(prev ?? []);
+              if (next.has(m.id)) next.delete(m.id);
+              else next.set(m.id, forwardSource);
+              return next;
+            });
           return (
             <div key={m.id}>
               {showDay && (
@@ -716,6 +733,7 @@ export function Conversation({
                 </div>
               )}
               <div className={cn('flex', m.from_team ? 'justify-end' : 'justify-start')}>
+                {selected && canForward && <SelectBox checked={selected.has(m.id)} onToggle={toggleSelected} label={`Selecionar mensagem de ${sender}`} />}
                 <div
                   id={`msg-${m.id}`}
                   className={cn(
@@ -774,18 +792,22 @@ export function Conversation({
                       const items: MessageMenuItem[] = [];
                       if (reply.enabled && !m.deleted_at)
                         items.push({ key: 'reply', label: 'Responder', icon: <Reply />, onClick: () => setReplyTo(m) });
-                      if (!m.deleted_at && !removed && (reply.enabled || canPrivate))
+                      if (canForward) {
                         items.push({
                           key: 'forward',
                           label: 'Encaminhar',
                           icon: <Forward />,
                           title: 'Encaminhar para um grupo ou conversa privada',
-                          onClick: () =>
-                            setShare({
-                              mode: 'forward',
-                              source: { kind: 'group', id: m.id, author: sender, preview: withoutSignature(m.body, m.from_me ? m.sender_name : null) || (TYPE_LABEL[m.message_type] ?? m.message_type) },
-                            }),
+                          onClick: () => setShare({ mode: 'forward', source: forwardSource }),
                         });
+                        items.push({
+                          key: 'select',
+                          label: 'Selecionar várias',
+                          icon: <Check />,
+                          title: 'Marcar várias mensagens para encaminhar de uma vez',
+                          onClick: () => setSelected(new Map([[m.id, forwardSource]])),
+                        });
+                      }
                       if (canPrivate && !m.deleted_at && !m.from_me && m.sender_jid)
                         items.push({
                           key: 'reply-private',
@@ -942,11 +964,31 @@ export function Conversation({
         ))}
       </div>
     </div>
+      {selected ? (
+        <SelectBar
+          count={selected.size}
+          onCancel={() => setSelected(null)}
+          onForward={() => {
+            const order = new Map(chronological.map((x, i) => [x.id, i]));
+            const list = [...selected.values()].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+            setShare({ mode: 'forward', source: list[0], sources: list });
+          }}
+        />
+      ) : (
       <div className="lg:shrink-0">
         <Composer groupId={groupId} config={reply} replyTo={replyTo} onClearReply={() => setReplyTo(null)} members={mentionMembers} track={outTrack} />
       </div>
+      )}
       {share && (
-        <ShareDialog source={share.source} mode={share.mode} canPrivate={canPrivate} canGroup={reply.enabled} onClose={() => setShare(null)} />
+        <ShareDialog
+          source={share.source}
+          sources={share.sources}
+          mode={share.mode}
+          canPrivate={canPrivate}
+          canGroup={reply.enabled}
+          onClose={() => setShare(null)}
+          onDone={() => setSelected(null)}
+        />
       )}
       {demandFrom && (
         <DemandForm

@@ -2,11 +2,14 @@
 
 import { Forward, Loader2, MessageCircle, Reply, Search, Users, X } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { toast } from 'sonner';
+import { sendGroupMessage } from '@/app/(app)/actions';
 import { forwardMessage, replyInGroup, replyPrivately, type ChatKind } from '@/app/(app)/forward-actions';
+import { sendPrivateMessage } from '@/app/(app)/private/actions';
 import { Button, Textarea } from '@/components/ui';
 import { createClient } from '@/lib/supabase/client';
+import { useAutoGrow } from '@/lib/use-auto-grow';
 
 type Target = { kind: ChatKind; id: string; name: string; hint: string | null };
 export type ShareMode = 'forward' | 'reply-private' | 'reply-group';
@@ -25,18 +28,24 @@ export type ShareSource = {
  */
 export function ShareDialog({
   source,
+  sources,
   mode,
   canPrivate,
   canGroup,
   onClose,
+  onDone,
 }: {
   source: ShareSource;
+  /** várias mensagens para encaminhar de uma vez (na ordem em que vão); sem isto, só `source` */
+  sources?: ShareSource[];
   mode: ShareMode;
   /** pode usar as conversas privadas */
   canPrivate: boolean;
   /** pode mandar nos grupos pelo painel */
   canGroup: boolean;
   onClose: () => void;
+  /** chamado quando o envio foi para a fila (a tela de origem sai do modo "Selecionar") */
+  onDone?: () => void;
 }) {
   const tabs = (mode === 'forward' ? (['private', 'group'] as const) : mode === 'reply-group' ? (['group'] as const) : ([] as const)).filter((k) =>
     k === 'private' ? canPrivate : canGroup,
@@ -46,6 +55,9 @@ export function ShareDialog({
   const [q, setQ] = useState('');
   const [chosen, setChosen] = useState<Target | null>(null);
   const [text, setText] = useState('');
+  const list = mode === 'forward' && sources?.length ? sources : [source];
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(textRef, text);
   const [pending, start] = useTransition();
   const [done, setDone] = useState<{ href: string; label: string } | null>(null);
 
@@ -103,9 +115,23 @@ export function ShareDialog({
     start(async () => {
       if (mode === 'forward') {
         if (!chosen) return;
-        const res = await forwardMessage(source.kind, source.id, chosen.kind, chosen.id);
-        if (!res.ok) return void toast.error(res.error);
-        toast.success(`Encaminhada para ${chosen.name}`);
+        // o texto opcional vai uma única vez, antes das mensagens encaminhadas
+        const note = text.trim();
+        if (note) {
+          const sent =
+            chosen.kind === 'group' ? await sendGroupMessage(chosen.id, note, null) : await sendPrivateMessage(chosen.id, note);
+          if (!sent.ok) return void toast.error(sent.error);
+        }
+        let n = 0;
+        for (const item of list) {
+          const res = await forwardMessage(item.kind, item.id, chosen.kind, chosen.id);
+          if (!res.ok) {
+            return void toast.error(list.length > 1 ? `${res.error} (${n} de ${list.length} encaminhadas)` : res.error);
+          }
+          n++;
+        }
+        onDone?.();
+        toast.success(list.length > 1 ? `${list.length} mensagens encaminhadas para ${chosen.name}` : `Encaminhada para ${chosen.name}`);
         setDone({ href: chosen.kind === 'group' ? `/groups/${chosen.id}` : `/private?c=${chosen.id}`, label: chosen.name });
       } else if (mode === 'reply-private') {
         const res = await replyPrivately(source.id, text);
@@ -121,7 +147,7 @@ export function ShareDialog({
       }
     });
 
-  const title = mode === 'forward' ? 'Encaminhar mensagem' : mode === 'reply-private' ? 'Responder no privado' : 'Responder num grupo';
+  const title = mode === 'forward' ? (list.length > 1 ? `Encaminhar ${list.length} mensagens` : 'Encaminhar mensagem') : mode === 'reply-private' ? 'Responder no privado' : 'Responder num grupo';
   const needsText = mode !== 'forward';
   const ready = (mode === 'reply-private' || chosen) && (!needsText || text.trim());
 
@@ -138,9 +164,13 @@ export function ShareDialog({
           </button>
         </div>
         <div className="space-y-3 overflow-y-auto px-4 py-3">
-          <div className="rounded-lg border-l-4 border-brand/70 bg-surface-2 px-2.5 py-1.5 text-xs">
-            {source.author && <p className="font-semibold text-brand-text">{source.author}</p>}
-            <p className="line-clamp-3 whitespace-pre-wrap text-ink-2">{source.preview}</p>
+          <div className="max-h-40 space-y-1 overflow-y-auto">
+            {list.map((it) => (
+              <div key={it.id} className="rounded-lg border-l-4 border-brand/70 bg-surface-2 px-2.5 py-1.5 text-xs">
+                {it.author && <p className="font-semibold text-brand-text">{it.author}</p>}
+                <p className={`whitespace-pre-wrap text-ink-2 ${list.length > 1 ? 'line-clamp-2' : 'line-clamp-3'}`}>{it.preview}</p>
+              </div>
+            ))}
           </div>
 
           {done ? (
@@ -216,16 +246,18 @@ export function ShareDialog({
                   </div>
                 </>
               )}
-              {needsText && (
+              {(needsText || mode === 'forward') && (
                 <Textarea
+                  ref={textRef}
                   value={text}
                   onChange={(e) => setText(e.target.value)}
-                  rows={3}
+                  rows={2}
                   maxLength={4000}
-                  placeholder="Sua resposta"
+                  placeholder={mode === 'forward' ? 'Mensagem (opcional) — vai uma única vez, antes das encaminhadas' : 'Sua resposta'}
+                  className="max-h-40 resize-none"
                   autoFocus={mode === 'reply-private'}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && ready) {
+                    if (e.key === 'Enter' && !e.shiftKey && ready && !pending) {
                       e.preventDefault();
                       send();
                     }
