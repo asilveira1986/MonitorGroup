@@ -488,3 +488,8 @@ h2,
   /* o aviso não pode roubar os eventos de arrastar dos elementos de baixo */
   pointer-events: none;
 }
+
+/* cartão recolhido (components/collapsible-card.tsx): só o cabeçalho fica; o resto some */
+[data-collapsed] > :not([data-card-header]) {
+  display: none;
+}

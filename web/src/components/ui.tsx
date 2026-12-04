@@ -2,36 +2,8 @@ import { AlertOctagon, AlertTriangle, Info } from 'lucide-react';
 import type { ButtonHTMLAttributes, ComponentProps, ReactNode, SelectHTMLAttributes } from 'react';
 import { cn, SEVERITY_LABEL } from '@/lib/format';
 
-export function Card({ className, children, dropZone }: { className?: string; children: ReactNode; /** área onde dá para soltar arquivos (use-file-drop.ts) */ dropZone?: boolean }) {
-  return (
-    <div className={cn('card-elev rounded-2xl border border-line/80 bg-surface', className)} data-drop-zone={dropZone ? '' : undefined}>
-      {children}
-    </div>
-  );
-}
-
-export function CardHeader({
-  title,
-  description,
-  action,
-}: {
-  title: ReactNode;
-  description?: ReactNode;
-  action?: ReactNode;
-}) {
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-3 px-4 pt-4 sm:px-5 sm:pt-5">
-      <div className="min-w-0">
-        <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
-          <span className="h-3.5 w-1 shrink-0 rounded-full bg-brand" aria-hidden />
-          {title}
-        </h3>
-        {description && <p className="mt-0.5 pl-3 text-xs text-muted">{description}</p>}
-      </div>
-      {action}
-    </div>
-  );
-}
+// Card e CardHeader vivem em collapsible-card.tsx (client): nas Configurações recolhem e expandem
+export { Card, CardHeader } from './collapsible-card';
 
 export function PageHeader({
   title,

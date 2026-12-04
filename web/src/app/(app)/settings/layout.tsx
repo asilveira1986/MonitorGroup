@@ -1,3 +1,4 @@
+import { CollapseScope, CollapseToolbar } from '@/components/collapsible-card';
 import { PageHeader } from '@/components/ui';
 import { requireMenu } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
@@ -34,7 +35,12 @@ export default async function SettingsLayout({ children }: LayoutProps<'/setting
     <>
       <PageHeader title="Configurações" description="Empresa, pessoas, WhatsApp, atendimento e monitoramento." />
       <SettingsNav isAdmin={isAdmin} platformAdmin={profile.platform_admin} status={status} />
-      <div className="mt-5 min-w-0">{children}</div>
+      <CollapseScope>
+        <div className="mt-5 min-w-0">
+          <CollapseToolbar />
+          {children}
+        </div>
+      </CollapseScope>
     </>
   );
 }
