@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, Download, EyeOff, FileText, Forward, MoreVertical, Pencil, Reply, SmilePlus, Trash2, Users } from 'lucide-react';
+import { Download, EyeOff, FileText, Forward, MoreVertical, Pencil, Reply, SmilePlus, Trash2, Users } from 'lucide-react';
 import { useEffect, useRef, useState, useTransition } from 'react';
 import { toast } from 'sonner';
 import { Lightbox } from '../groups/[id]/message-media';
@@ -131,7 +131,6 @@ export function PrivateMessageMenu({
   onEdit,
   onReply,
   onForward,
-  onSelect,
   onReplyGroup,
 }: {
   message: PrivateMessageRow;
@@ -140,8 +139,6 @@ export function PrivateMessageMenu({
   onReply: () => void;
   /** encaminhar / responder num grupo (0105) */
   onForward?: () => void;
-  /** marcar várias mensagens para encaminhar de uma vez */
-  onSelect?: () => void;
   onReplyGroup?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -257,20 +254,6 @@ export function PrivateMessageMenu({
               className={item}
             >
               <Forward className="h-3.5 w-3.5" /> Encaminhar
-            </button>
-          )}
-          {!m.deleted_at && onSelect && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                onSelect();
-              }}
-              className={item}
-              title="Marcar várias mensagens para encaminhar de uma vez"
-            >
-              <Check className="h-3.5 w-3.5" /> Selecionar várias
             </button>
           )}
           {m.from_me && (
