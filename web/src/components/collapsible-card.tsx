@@ -5,9 +5,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { cn } from '@/lib/format';
 
 /**
- * Cartões que expandem e retraem. Dentro de um <CollapseScope> (as telas de Configurações), todo <Card> ganha uma seta no título para
- * recolher o conteúdo, e a barra <CollapseToolbar> recolhe ou expande todos de uma vez. Fora dele, o cartão é o de sempre. A escolha de
- * cada cartão (pelo título) fica guardada neste navegador.
+ * Cartões que expandem e retraem. Dentro de um <CollapseScope> (as telas de Configurações), todo <Card> abre RECOLHIDO (só o título) e
+ * ganha uma seta para expandir; a barra <CollapseToolbar> expande ou recolhe todos de uma vez. Fora dele, o cartão é o de sempre. O que
+ * a pessoa deixou aberto (pelo título do cartão) fica guardado neste navegador.
  */
 type Registry = Set<(open: boolean) => void>;
 const ScopeContext = createContext<{ registry: Registry } | null>(null);
@@ -36,10 +36,10 @@ export function CollapseToolbar() {
   );
 }
 
-// ---- o que cada cartão escolheu, guardado neste navegador (chave = título) ----
-const storageKey = (title: string) => `card-collapsed:${title}`;
+// ---- o que cada cartão deixou ABERTO, guardado neste navegador (chave = título); sem registro, fica recolhido ----
+const storageKey = (title: string) => `card-open:${title}`;
 const listeners = new Set<() => void>();
-const readSaved = (key: string | null) => {
+const readOpen = (key: string | null) => {
   if (!key) return false;
   try {
     return localStorage.getItem(key) === '1';
@@ -47,10 +47,10 @@ const readSaved = (key: string | null) => {
     return false;
   }
 };
-const writeSaved = (key: string | null, collapsed: boolean) => {
+const writeOpen = (key: string | null, open: boolean) => {
   if (!key) return;
   try {
-    if (collapsed) localStorage.setItem(key, '1');
+    if (open) localStorage.setItem(key, '1');
     else localStorage.removeItem(key);
   } catch {
     /* sem armazenamento: vale só nesta visita */
@@ -71,8 +71,8 @@ type CardState = {
   collapsed: boolean;
   toggle: () => void;
   setKey: (key: string | null) => void;
-  /** o cabeçalho avisa se é filho direto do cartão (só então dá para recolher) */
-  setDirectHeader: (direct: boolean) => void;
+  /** o cartão tem cabeçalho filho direto? (só então dá para recolher); null = ainda não conferido */
+  directHeader: boolean | null;
   rootRef: React.RefObject<HTMLDivElement | null>;
 };
 const CardContext = createContext<CardState | null>(null);
@@ -81,32 +81,35 @@ export function Card({ className, children, dropZone }: { className?: string; ch
   const scope = useContext(ScopeContext);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [key, setKey] = useState<string | null>(null);
-  const [directHeader, setDirectHeader] = useState(false);
-  const saved = useSyncExternalStore(
+  // null até conferir o DOM: enquanto isso o cartão já sai recolhido (sem piscar aberto); sem cabeçalho direto, nada é escondido
+  const [directHeader, setDirectHeader] = useState<boolean | null>(null);
+  const open = useSyncExternalStore(
     subscribe,
-    () => readSaved(key),
+    () => readOpen(key),
     () => false,
   );
   const collapsible = Boolean(scope);
-  // sem cabeçalho direto no cartão, nada some (não haveria como expandir)
-  const collapsed = collapsible && directHeader && saved;
-  const toggle = useCallback(() => writeSaved(key, !readSaved(key)), [key]);
-  // a mesma escolha vale para "Recolher tudo / Expandir tudo"; sem chave (título que não é texto) vale só até recarregar
-  const [local, setLocal] = useState<boolean | null>(null);
+  // sem título em texto (sem chave para guardar), vale só até recarregar
+  const [localOpen, setLocalOpen] = useState(false);
+  const isOpen = key ? open : localOpen;
+  const collapsed = collapsible && directHeader !== false && !isOpen;
+  const toggle = useCallback(() => (key ? writeOpen(key, !readOpen(key)) : setLocalOpen((v) => !v)), [key]);
+  useEffect(() => {
+    setDirectHeader(Boolean(rootRef.current?.querySelector(':scope > [data-card-header]')));
+  }, [children]);
+  // "Recolher tudo / Expandir tudo"
   useEffect(() => {
     if (!scope) return;
-    const apply = (open: boolean) => {
-      if (key) writeSaved(key, !open);
-      else setLocal(!open);
+    const apply = (value: boolean) => {
+      if (key) writeOpen(key, value);
+      else setLocalOpen(value);
     };
     scope.registry.add(apply);
     return () => void scope.registry.delete(apply);
   }, [scope, key]);
-  const isCollapsed = key ? collapsed : collapsible && directHeader && local === true;
-  const toggleNoKey = useCallback(() => setLocal((v) => !v), []);
   const state = useMemo<CardState>(
-    () => ({ collapsible, collapsed: isCollapsed, toggle: key ? toggle : toggleNoKey, setKey, setDirectHeader, rootRef }),
-    [collapsible, isCollapsed, key, toggle, toggleNoKey],
+    () => ({ collapsible, collapsed, toggle, setKey, directHeader, rootRef }),
+    [collapsible, collapsed, toggle, directHeader],
   );
   return (
     <CardContext.Provider value={state}>
@@ -115,7 +118,7 @@ export function Card({ className, children, dropZone }: { className?: string; ch
         className={cn('card-elev rounded-2xl border border-line/80 bg-surface', className)}
         data-drop-zone={dropZone ? '' : undefined}
         data-collapsible={collapsible ? '' : undefined}
-        data-collapsed={isCollapsed ? '' : undefined}
+        data-collapsed={collapsed ? '' : undefined}
       >
         {children}
       </div>
@@ -133,21 +136,12 @@ export function CardHeader({
   action?: ReactNode;
 }) {
   const card = useContext(CardContext);
-  const headerRef = useRef<HTMLDivElement | null>(null);
-  // só dá para recolher se este cabeçalho é filho direto do cartão (o resto do conteúdo são os irmãos dele)
-  const [direct, setDirect] = useState(false);
   const titleKey = typeof title === 'string' ? storageKey(title) : null;
   const setKey = card?.setKey;
   useEffect(() => {
     setKey?.(titleKey);
   }, [setKey, titleKey]);
-  useEffect(() => {
-    // medido depois de montar (o DOM já existe); recolher só vale com o cabeçalho direto no cartão
-    const ok = Boolean(card?.collapsible && headerRef.current && headerRef.current.parentElement === card.rootRef.current);
-    setDirect(ok);
-    card?.setDirectHeader(ok);
-  }, [card]);
-  const canCollapse = Boolean(card?.collapsible && direct);
+  const canCollapse = Boolean(card?.collapsible && card.directHeader);
   const collapsed = Boolean(card?.collapsed && canCollapse);
   const titleBlock = (
     <>
@@ -159,7 +153,7 @@ export function CardHeader({
     </>
   );
   return (
-    <div ref={headerRef} data-card-header="" className={cn('flex flex-wrap items-start justify-between gap-3 px-4 pt-4 sm:px-5 sm:pt-5', collapsed && 'pb-4 sm:pb-5')}>
+    <div data-card-header="" className={cn('flex flex-wrap items-start justify-between gap-3 px-4 pt-4 sm:px-5 sm:pt-5', collapsed && 'pb-4 sm:pb-5')}>
       {canCollapse ? (
         <button type="button" onClick={card?.toggle} aria-expanded={!collapsed} className="min-w-0 flex-1 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-line" title={collapsed ? 'Expandir' : 'Recolher'}>
           {titleBlock}
