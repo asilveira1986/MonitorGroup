@@ -36,7 +36,7 @@ import { contactName, isPrivateJid, privateEnabled, saveContacts } from './priva
 import { selfReadIds } from './receipts.js';
 import { ackErrorCode, ERROR_STATUS, groupFailureAlert, privateFailureAlert, retryDelayMs, shouldRetrySend } from './delivery.js';
 import { JidCache, needsRedelivery, REDELIVER_DAYS, resolveDestination } from './jid-resolve.js';
-import { ALL_STAGES, DelayStats, realtimeRetryMs, SerialRunner, STAGE_OF_TABLE, STALE_PENDING_MS, WantedStages, type OutboxStage } from './outbox-fast.js';
+import { ALL_STAGES, DelayStats, realtimeRetryMs, SerialRunner, STAGE_OF_TABLE, STALE_PENDING_MS, WantedStages, wakeFromBroadcast, type OutboxStage } from './outbox-fast.js';
 import { audioContent } from './audio.js';
 import { chooseProfile, isPaired, type MonitorCreds } from './connection-profile.js';
 import { runHistoryRecovery, type Cursor, type Page, type RecoveryResult } from './history-recovery.js';
@@ -216,6 +216,11 @@ export class WhatsAppManager {
   private wantedStages = new WantedStages();
   /** quanto as mensagens do painel esperaram na fila até o worker pegar (resumo no log a cada 5 minutos) */
   private delayStats = new DelayStats();
+  /** ids das mensagens privadas avisadas pelo banco (por número): o envio pega direto, sem consultar a fila antes */
+  private privateHints = new Map<string, string[]>();
+  /** canal de Broadcast `private:<empresa>` de cada empresa: o aviso mais rápido de mensagem nova na fila privada */
+  private privateWake = new Map<string, ReturnType<typeof db.channel>>();
+  private privateWakeFails = new Map<string, number>();
   private outboxChannel: ReturnType<typeof db.channel> | null = null;
   private outboxRealtimeAttempts = 0;
   private outboxRealtimeOk = false;
@@ -854,9 +859,14 @@ export class WhatsAppManager {
    * Aviso imediato: uma mensagem entrou na fila do painel. Atende só a fila que recebeu (sem esperar o ciclo de 1 s). Sem o
    * número da conexão no aviso, atende todos os números.
    */
-  private kickOutbox(table: string, instanceId: string | null | undefined) {
+  private kickOutbox(table: string, instanceId: string | null | undefined, id?: string | null) {
     const stage = STAGE_OF_TABLE[table];
     if (!stage) return;
+    if (table === 'private_outgoing' && id && instanceId) {
+      const hints = this.privateHints.get(instanceId) ?? [];
+      if (!hints.includes(id)) hints.push(id);
+      this.privateHints.set(instanceId, hints);
+    }
     const targets = instanceId ? [this.sessions.get(instanceId)] : [...this.sessions.values()];
     for (const session of targets) {
       if (!session?.sock.user?.id || session.stopped) continue;
@@ -870,9 +880,9 @@ export class WhatsAppManager {
     const channel = db.channel(`outbox-wake-${Date.now()}`);
     for (const table of Object.keys(STAGE_OF_TABLE)) {
       channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table }, (payload) => {
-        const row = payload.new as { instance_id?: string | null; status?: string | null };
+        const row = payload.new as { id?: string | null; instance_id?: string | null; status?: string | null };
         if (row.status && row.status !== 'pending') return;
-        this.kickOutbox(table, row.instance_id);
+        this.kickOutbox(table, row.instance_id, row.id);
       });
     }
     this.outboxChannel = channel;
@@ -890,6 +900,37 @@ export class WhatsAppManager {
         this.outboxChannel = null;
         void db.removeChannel(channel);
         setTimeout(() => this.startOutboxRealtime(), wait);
+      }
+    });
+  }
+
+  /**
+   * Aviso mais rápido da fila privada: o gatilho do banco (0205) manda cada mensagem nova da fila de envio por Broadcast no
+   * canal `private:<empresa>`, sem a checagem de permissão por usuário que deixa o postgres_changes lento. Convive com o
+   * postgres_changes (o que chegar primeiro acorda o envio; o segundo não encontra nada). Se o canal não abrir (sem o script
+   * 0205 ou sem permissão), tenta de novo devagar e o resto segue como antes.
+   */
+  private listenPrivateWake(companyId: string) {
+    if (this.privateWake.has(companyId)) return;
+    const channel = db.channel(`private:${companyId}`, { config: { private: true } });
+    this.privateWake.set(companyId, channel);
+    channel.on('broadcast', { event: 'chg' }, ({ payload }) => {
+      const wake = wakeFromBroadcast(payload);
+      if (wake) this.kickOutbox(wake.table, wake.instanceId, wake.id);
+    });
+    channel.subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        if (this.privateWakeFails.get(companyId)) logger.info({ empresa: companyId }, 'aviso rápido da fila privada (Broadcast) ligado');
+        this.privateWakeFails.delete(companyId);
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        if (this.privateWake.get(companyId) !== channel) return; // já trocado
+        const attempts = (this.privateWakeFails.get(companyId) ?? 0) + 1;
+        this.privateWakeFails.set(companyId, attempts);
+        const wait = realtimeRetryMs(attempts + 2); // sem o script 0205 a tentativa falha sempre: espera mais
+        if (attempts <= 3) logger.warn({ status, empresa: companyId, novaTentativaEmMs: wait }, 'aviso rápido da fila privada (Broadcast) indisponível; segue pelo postgres_changes e pelo ciclo de 1 s');
+        this.privateWake.delete(companyId);
+        void db.removeChannel(channel);
+        setTimeout(() => this.listenPrivateWake(companyId), wait);
       }
     });
   }
@@ -1202,6 +1243,7 @@ export class WhatsAppManager {
     session.avatars = new AvatarQueue(companyId, () => (session.stopped ? null : session.sock));
     session.groupsReady = new Promise((resolve) => (session.markGroupsReady = resolve));
     this.sessions.set(instanceId, session);
+    this.listenPrivateWake(companyId);
 
     sock.ev.on('creds.update', () => {
       saveCreds().catch((err) => log.error({ err }, 'falha ao salvar credenciais'));
@@ -3036,6 +3078,11 @@ export class WhatsAppManager {
 
   /** Respostas privadas escritas no painel (0069): confere se o número tem WhatsApp e envia. */
   private async processPrivateOutbox(session: Session, me: string) {
+    // as mensagens que o banco acabou de avisar (id vindo no próprio aviso) são pegas direto, na ordem do aviso, sem a consulta
+    // da fila antes: uma ida ao banco a menos até o envio começar. Em seguida a consulta normal pega o que mais estiver na fila.
+    const hinted = this.privateHints.get(session.instanceId) ?? [];
+    this.privateHints.delete(session.instanceId);
+    if (hinted.length) await this.sendPrivateIds(session, me, hinted);
     const { data, error } = await db
       .from('private_outgoing')
       .select('id')
@@ -3044,7 +3091,12 @@ export class WhatsAppManager {
       .order('created_at')
       .limit(10);
     if (error) return; // sem o script 0069
-    for (const { id } of (data ?? []) as { id: string }[]) {
+    await this.sendPrivateIds(session, me, ((data ?? []) as { id: string }[]).map((r) => r.id));
+  }
+
+  /** Reserva e envia as mensagens privadas da fila, uma a uma e na ordem (a reserva evita envio duplicado). */
+  private async sendPrivateIds(session: Session, me: string, ids: string[]) {
+    for (const id of ids) {
       // picked_at (0203) mede quanto a mensagem esperou na fila; sem o script a coluna não existe e o envio segue sem ela
       const claim = (withPicked: boolean) =>
         db

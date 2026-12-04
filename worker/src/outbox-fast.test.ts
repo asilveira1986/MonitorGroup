@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ALL_STAGES, DelayStats, realtimeRetryMs, SerialRunner, STAGE_OF_TABLE, WantedStages } from './outbox-fast.ts';
+import { ALL_STAGES, DelayStats, realtimeRetryMs, SerialRunner, STAGE_OF_TABLE, WantedStages, wakeFromBroadcast } from './outbox-fast.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -81,4 +81,19 @@ test('espera para reabrir o Realtime cresce até o teto', () => {
   assert.equal(realtimeRetryMs(2), 4_000);
   assert.ok(realtimeRetryMs(3) > realtimeRetryMs(2));
   assert.equal(realtimeRetryMs(20), 30_000);
+});
+
+test('wakeFromBroadcast só acorda com mensagem nova e pendente na fila privada', () => {
+  const row = { id: 'o1', instance_id: 'i1', status: 'pending' };
+  assert.deepEqual(wakeFromBroadcast({ table: 'private_outgoing', op: 'INSERT', row }), { table: 'private_outgoing', instanceId: 'i1', id: 'o1' });
+  // sem status no aviso também vale (a linha acabou de entrar)
+  assert.deepEqual(wakeFromBroadcast({ table: 'private_outgoing', op: 'INSERT', row: { id: 'o1', instance_id: 'i1' } }), { table: 'private_outgoing', instanceId: 'i1', id: 'o1' });
+  // atualização, outra tabela, outro status, aviso antecipado e lixo: nada
+  assert.equal(wakeFromBroadcast({ table: 'private_outgoing', op: 'UPDATE', row }), null);
+  assert.equal(wakeFromBroadcast({ table: 'private_messages', op: 'INSERT', row }), null);
+  assert.equal(wakeFromBroadcast({ table: 'private_outgoing', op: 'INSERT', row: { ...row, status: 'sent' } }), null);
+  assert.equal(wakeFromBroadcast({ table: 'private_messages', op: 'EARLY', row }), null);
+  assert.equal(wakeFromBroadcast({ table: 'private_outgoing', op: 'INSERT', row: { id: 'o1' } }), null);
+  assert.equal(wakeFromBroadcast(null), null);
+  assert.equal(wakeFromBroadcast('x'), null);
 });
