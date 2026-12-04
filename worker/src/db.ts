@@ -1,8 +1,11 @@
 import { createClient } from '@supabase/supabase-js';
 import { env } from './env.js';
+import { withTimeout } from './http-timeout.js';
 
 export const db = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
   auth: { persistSession: false, autoRefreshToken: false },
+  // prazo em toda chamada ao Supabase: uma conexão pendurada não segura a fila de mensagens do número (http-timeout.ts)
+  global: { fetch: withTimeout() },
 });
 
 export type InstanceRow = {
