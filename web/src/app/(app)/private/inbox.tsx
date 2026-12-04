@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { toast } from 'sonner';
 import { Button, Card, Field, Input, Textarea } from '@/components/ui';
+import { useAutoGrow } from '@/lib/use-auto-grow';
 import { CONTACT_INITIALS, cn, formatDateTime, formatPhone, formatTime, initials, timeAgo } from '@/lib/format';
 import { createClient } from '@/lib/supabase/client';
 import { ChatSearch, type SearchHit } from '@/components/chat-search';
@@ -339,6 +340,8 @@ function ChatView({
   const listRef = useRef<HTMLDivElement>(null);
   const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
   const [text, setText] = useState('');
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(textRef, text);
   const [pending, start] = useTransition();
   const loadedFor = useRef<string | null>(null);
   // medição do atraso (0203): do clique até a mensagem aparecer enviada; vai para o banco sem atrapalhar o envio
@@ -1067,6 +1070,7 @@ function ChatView({
               className="inline-flex h-10 items-center justify-center rounded-xl px-3 text-ink-2 hover:bg-surface-2 hover:text-ink"
             />
             <Textarea
+              ref={textRef}
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {

@@ -7,6 +7,7 @@ import { Lightbox } from '../groups/[id]/message-media';
 import { AudioPlayer } from '@/components/audio-player';
 import { Button, Textarea } from '@/components/ui';
 import { cn, formatSize } from '@/lib/format';
+import { useAutoGrow } from '@/lib/use-auto-grow';
 import { requestPrivateAction } from './actions';
 
 export type PrivateMessageRow = {
@@ -302,6 +303,8 @@ export function PrivateMessageMenu({
 /** Edição no próprio balão (Enter salva, Esc cancela). */
 export function PrivateEditor({ message: m, onClose }: { message: PrivateMessageRow; onClose: () => void }) {
   const [text, setText] = useState(m.body ?? '');
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(textRef, text);
   const [pending, start] = useTransition();
   const save = () => {
     const body = text.trim();
@@ -316,9 +319,10 @@ export function PrivateEditor({ message: m, onClose }: { message: PrivateMessage
   return (
     <div className="mt-1 space-y-2">
       <Textarea
+        ref={textRef}
         value={text}
         onChange={(e) => setText(e.target.value)}
-        rows={Math.min(6, Math.max(2, text.split('\n').length))}
+        rows={2}
         autoFocus
         maxLength={4000}
         aria-label="Editar mensagem"
@@ -329,7 +333,7 @@ export function PrivateEditor({ message: m, onClose }: { message: PrivateMessage
             save();
           }
         }}
-        className="min-w-[16rem] text-sm"
+        className="max-h-40 min-w-[16rem] resize-none text-sm"
       />
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={onClose} disabled={pending}>

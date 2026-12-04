@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { requestMessageAction } from '../../actions';
 import { Button, Textarea } from '@/components/ui';
 import type { Message } from '@/lib/types';
+import { useAutoGrow } from '@/lib/use-auto-grow';
 
 const EDIT_MS = 15 * 60_000;
 const DELETE_MS = 2 * 86_400_000;
@@ -149,6 +150,8 @@ export function MessageMenu({
 /** Edição no próprio balão (Enter salva, Esc cancela). */
 export function MessageEditor({ message: m, initial, onClose }: { message: Message; initial: string; onClose: () => void }) {
   const [text, setText] = useState(initial);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(textRef, text);
   const [pending, start] = useTransition();
   const save = () => {
     const body = text.trim();
@@ -163,9 +166,10 @@ export function MessageEditor({ message: m, initial, onClose }: { message: Messa
   return (
     <div className="mt-1 space-y-2">
       <Textarea
+        ref={textRef}
         value={text}
         onChange={(e) => setText(e.target.value)}
-        rows={Math.min(6, Math.max(2, text.split('\n').length))}
+        rows={2}
         autoFocus
         maxLength={4000}
         aria-label="Editar mensagem"
@@ -176,7 +180,7 @@ export function MessageEditor({ message: m, initial, onClose }: { message: Messa
             save();
           }
         }}
-        className="min-w-[16rem] text-sm"
+        className="max-h-40 min-w-[16rem] resize-none text-sm"
       />
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={onClose} disabled={pending}>
