@@ -134,10 +134,15 @@ export function changeFromUpdate(
   key: { id?: string | null } | null | undefined,
   update: { message?: proto.IMessage | null; messageStubType?: number | null } | null | undefined,
 ): { kind: 'delete'; targetId: string } | { kind: 'edit'; targetId: string; body: string | null } | null {
+  if (!update) return null;
+  // a edição também pode vir como protocolMessage (tipo 14), solta ou dentro de editedMessage: o id da
+  // mensagem original está na própria protocolMessage
+  const wrapped = update.message?.editedMessage?.message;
+  const viaProtocol = messageChangeOf(wrapped) ?? messageChangeOf(update.message);
+  if (viaProtocol) return viaProtocol;
   const targetId = key?.id;
-  if (!targetId || !update) return null;
-  const edited = update.message?.editedMessage?.message;
-  if (edited) return { kind: 'edit', targetId, body: extractContent(edited)?.body ?? null };
+  if (!targetId) return null;
+  if (wrapped) return { kind: 'edit', targetId, body: extractContent(wrapped)?.body ?? null };
   if (update.messageStubType === STUB_REVOKE) return { kind: 'delete', targetId };
   return null;
 }
