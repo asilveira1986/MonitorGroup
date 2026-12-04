@@ -14,9 +14,11 @@ const HEAVY_PAGES = ['/dashboard', '/reports'];
 const HEAVY_INTERVAL_MS = 60_000;
 // telas que mostram dados dos grupos: as outras (configurações, contatos, privado, log...) só precisam
 // dos contadores do menu, uma vez por minuto basta (cada atualização refaz as consultas da página no banco)
+// conferência de segurança (aba visível): cobre aviso perdido e banco ainda sem o script 0215
+const POLL_MS = 120_000;
 const GROUP_PAGES = ['/panel', '/pending', '/groups', '/alerts', '/demands', '/agenda'];
 
-export function RealtimeListener() {
+export function RealtimeListener({ companyId }: { companyId: string | null }) {
   const router = useRouter();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -60,18 +62,17 @@ export function RealtimeListener() {
     [],
   );
 
-  useRealtime('app-realtime', (channel) =>
-    channel
+  // Aviso por Broadcast (0215): o banco manda "algo mudou" (tabela e operação, sem dados) no canal privado `app:<empresa>` quando
+  // muda um alerta novo, um grupo, a configuração de indicadores, as configurações, os feriados ou as demandas. Antes eram sete
+  // assinaturas de postgres_changes, que conferem a permissão de cada pessoa a cada mudança (lento e pesado com muita gente).
+  // É só o acelerador: sem o script 0215 o canal não abre (sem aviso de "Reconectando…") e a tela se atualiza a cada 2 minutos
+  // (`pollMs`, a cada 2 minutos), a mesma rede de segurança de quando uma queda perde um aviso.
+  useRealtime(
+    `app:${companyId}`,
+    (channel) =>
       // alertas novos abrem no canto da tela (MessageNotifier); aqui só atualizam os contadores
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'alerts' }, refresh)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'groups' }, refresh)
-      // configuração de indicadores alterada por um admin: vale na hora para todos
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'company_indicators' }, refresh)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'company_indicator_blocks' }, refresh)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'app_settings' }, refresh)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'holidays' }, refresh)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'demands' }, refresh),
-    { onResync: refresh },
+      channel.on('broadcast', { event: 'chg' }, refresh),
+    { onResync: refresh, private: true, optional: true, enabled: Boolean(companyId), pollMs: POLL_MS },
   );
 
   return null;

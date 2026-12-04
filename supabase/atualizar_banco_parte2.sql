@@ -332,7 +332,8 @@ begin
   (203, 'Envio no grupo como no privado: fase 2 (0211)', to_regprocedure('public.resend_group_message(uuid,uuid)') is not null),
   (204, 'Pesquisa de conversas privadas por nome ou telefone (0213)', to_regprocedure('public.search_private_chats(text,integer)') is not null),
   (205, 'Motivo das quedas do tempo real (0214)', to_regprocedure('public.realtime_client_log_details(integer)') is not null),
-  (206, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (206, 'Aviso das telas por Broadcast (0215)', to_regprocedure('public.app_broadcast()') is not null),
+  (207, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -341,7 +342,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -11835,6 +11836,92 @@ grant execute on function public.realtime_client_log_details(integer) to authent
 $mig0214$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0215_app_broadcast.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0215', $mig0215$
+-- Aviso rápido das telas (contadores, alertas, configurações) por Broadcast do Supabase, no canal privado 'app:<empresa>'.
+--
+-- O canal 'app-realtime' de todas as telas ouvia sete tabelas por postgres_changes. Esse aviso passa pela checagem de permissão
+-- do banco para cada pessoa conectada a cada mudança (a 0205 já registra que chegou a levar mais de 10 s com muita gente), e a
+-- tabela groups muda o tempo todo por causa do worker. Aqui o próprio banco manda um aviso mínimo por Broadcast: só a tabela e a
+-- operação, sem nenhum dado da linha (a tela só precisa saber que algo mudou para atualizar os contadores).
+--   * Atualização que não muda nada (o worker regrava a mesma linha) não avisa.
+--   * Falha ao avisar nunca atrapalha a gravação.
+--   * Só quem é usuário ativo da empresa ouve o canal da própria empresa.
+
+create or replace function public.app_broadcast()
+returns trigger
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_company uuid;
+begin
+  if tg_op = 'DELETE' then
+    v_company := old.company_id;
+  else
+    v_company := new.company_id;
+  end if;
+  if v_company is null then
+    return null;
+  end if;
+  begin
+    perform realtime.send(jsonb_build_object('table', tg_table_name, 'op', tg_op), 'chg', 'app:' || v_company::text, true);
+  exception when others then
+    null; -- o aviso é só um acelerador
+  end;
+  return null;
+end;
+$$;
+revoke all on function public.app_broadcast() from public, anon, authenticated;
+
+do $$
+begin
+  if to_regprocedure('realtime.send(jsonb,text,text,boolean)') is null then
+    raise notice 'realtime.send não existe neste projeto: o aviso por Broadcast fica desligado (as telas se atualizam a cada minuto).';
+    return;
+  end if;
+  -- as mesmas mudanças que o canal ouvia por postgres_changes
+  drop trigger if exists alerts_app_broadcast on public.alerts;
+  create trigger alerts_app_broadcast after insert on public.alerts
+    for each row execute function public.app_broadcast();
+  drop trigger if exists groups_app_broadcast on public.groups;
+  create trigger groups_app_broadcast after update on public.groups
+    for each row when (old.* is distinct from new.*) execute function public.app_broadcast();
+  drop trigger if exists app_settings_app_broadcast on public.app_settings;
+  create trigger app_settings_app_broadcast after update on public.app_settings
+    for each row when (old.* is distinct from new.*) execute function public.app_broadcast();
+  drop trigger if exists company_indicators_app_broadcast on public.company_indicators;
+  create trigger company_indicators_app_broadcast after insert or update or delete on public.company_indicators
+    for each row execute function public.app_broadcast();
+  drop trigger if exists company_indicator_blocks_app_broadcast on public.company_indicator_blocks;
+  create trigger company_indicator_blocks_app_broadcast after insert or update or delete on public.company_indicator_blocks
+    for each row execute function public.app_broadcast();
+  drop trigger if exists holidays_app_broadcast on public.holidays;
+  create trigger holidays_app_broadcast after insert or update or delete on public.holidays
+    for each row execute function public.app_broadcast();
+  drop trigger if exists demands_app_broadcast on public.demands;
+  create trigger demands_app_broadcast after insert or update or delete on public.demands
+    for each row execute function public.app_broadcast();
+end $$;
+
+-- quem pode ouvir o canal: usuário ativo, só o da própria empresa
+do $$
+begin
+  if to_regclass('realtime.messages') is null then
+    return;
+  end if;
+  execute 'drop policy if exists app_broadcast_read on realtime.messages';
+  execute $p$
+    create policy app_broadcast_read on realtime.messages for select to authenticated
+    using (
+      realtime.messages.extension = 'broadcast'
+      and (select public.is_active_user())
+      and (select realtime.topic()) = 'app:' || (select public.current_company_id())::text
+    )
+  $p$;
+end $$;
+$mig0215$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -12110,6 +12197,7 @@ from (values
   (203, 'Envio no grupo como no privado: fase 2 (0211)', to_regprocedure('public.resend_group_message(uuid,uuid)') is not null),
   (204, 'Pesquisa de conversas privadas por nome ou telefone (0213)', to_regprocedure('public.search_private_chats(text,integer)') is not null),
   (205, 'Motivo das quedas do tempo real (0214)', to_regprocedure('public.realtime_client_log_details(integer)') is not null),
-  (206, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (206, 'Aviso das telas por Broadcast (0215)', to_regprocedure('public.app_broadcast()') is not null),
+  (207, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

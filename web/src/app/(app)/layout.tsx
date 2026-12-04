@@ -94,7 +94,7 @@ export default async function AppLayout({ children }: LayoutProps<'/'>) {
           role: profile.role,
         }}
       />
-      <RealtimeListener />
+      <RealtimeListener companyId={profile.company_id ?? null} />
       <RealtimeStatus />
       <MessageNotifier
         config={{
