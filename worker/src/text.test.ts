@@ -173,6 +173,17 @@ test('edição e exclusão que o Baileys 7 entrega em messages.update', async ()
   assert.equal(changeFromUpdate(key, {}), null);
   assert.equal(changeFromUpdate({ id: null }, { message: { editedMessage: { message: { conversation: 'x' } } } }), null);
   assert.equal(changeFromUpdate(key, undefined), null);
+  // edição entregue como protocolMessage (tipo 14), solta ou dentro de editedMessage: vale o id da própria protocolMessage
+  assert.deepEqual(
+    changeFromUpdate(key, { message: { protocolMessage: { type: 14, key: { id: 'REAL1' }, editedMessage: { conversation: 'via protocolo' } } } }),
+    { kind: 'edit', targetId: 'REAL1', body: 'via protocolo' },
+  );
+  assert.deepEqual(
+    changeFromUpdate(key, {
+      message: { editedMessage: { message: { protocolMessage: { type: 14, key: { id: 'REAL2' }, editedMessage: { extendedTextMessage: { text: 'embrulhada' } } } } } },
+    }),
+    { kind: 'edit', targetId: 'REAL2', body: 'embrulhada' },
+  );
 });
 
 test('áudio encaminhado em OGG/Opus vai como mensagem de voz', () => {

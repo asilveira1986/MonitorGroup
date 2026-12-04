@@ -2550,7 +2550,12 @@ export class WhatsAppManager {
       .eq('group_id', group.id)
       .eq('wa_message_id', change.targetId)
       .maybeSingle();
-    if (!target) return;
+    if (!target) {
+      logger.info({ id: change.targetId, kind: change.kind }, 'edição/exclusão de uma mensagem que não está guardada: ignorada');
+      return;
+    }
+    // edição sem texto legível não apaga o que já estava guardado
+    if (change.kind === 'edit' && !change.body?.trim()) return;
     const now = new Date().toISOString();
     const patch =
       change.kind === 'delete'
@@ -2676,7 +2681,11 @@ export class WhatsAppManager {
     change: { kind: 'delete'; targetId: string } | { kind: 'edit'; targetId: string; body: string | null },
   ) {
     const target = await this.privateTarget(session, jid, change.targetId);
-    if (!target) return;
+    if (!target) {
+      logger.info({ id: change.targetId, kind: change.kind }, 'edição/exclusão de uma mensagem privada que não está guardada: ignorada');
+      return;
+    }
+    if (change.kind === 'edit' && !change.body?.trim()) return;
     const now = new Date().toISOString();
     await db
       .from('private_messages')
