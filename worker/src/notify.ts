@@ -87,6 +87,8 @@ export async function sendNotifications(rule: AlertRule, alert: AlertPayload): P
         headers: { 'content-type': 'application/json' },
         // "text" é compatível com Slack, Google Chat, Discord (content) e n8n/Zapier
         body: JSON.stringify({ text, content: text, alert }),
+        // prazo: um endereço que não responde não segura a fila de avisos
+        signal: AbortSignal.timeout(10_000),
       })
         .then((res) => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -119,6 +121,7 @@ async function sendEmail(to: string[], subject: string, alert: AlertPayload) {
     method: 'POST',
     headers: { authorization: `Bearer ${env.resendApiKey}`, 'content-type': 'application/json' },
     body: JSON.stringify({ from: env.alertEmailFrom, to, subject, html }),
+    signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`Resend HTTP ${res.status}: ${await res.text()}`);
 }

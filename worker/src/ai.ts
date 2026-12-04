@@ -13,7 +13,9 @@ let client: Anthropic | null = null;
 /** Cliente da API (compartilhado com a análise da conversa); null sem ANTHROPIC_API_KEY. */
 export const getClient = () => {
   if (!process.env.ANTHROPIC_API_KEY) return null;
-  client ??= new Anthropic();
+  // prazo e poucas tentativas: o padrão da biblioteca espera até 10 minutos e tenta de novo, e uma chamada pendurada seguraria a fila
+  // de avisos e demandas do número (cada mensagem espera a anterior)
+  client ??= new Anthropic({ timeout: 45_000, maxRetries: 1 });
   return client;
 };
 

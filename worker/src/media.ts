@@ -1,6 +1,7 @@
 import { downloadMediaMessage, type WAMessage, type WASocket } from 'baileys';
 import { activeCompanyIds, getSettings } from './cache.js';
 import { db } from './db.js';
+import { Gate } from './gate.js';
 import { logger } from './logger.js';
 import { FALLBACK_MIME, mediaExtension, mediaInfo } from './media-info.js';
 
@@ -14,6 +15,11 @@ const MEDIA_MAX_BYTES = 50 * 1024 * 1024;
 /** tipos que podem ser guardados (cada empresa escolhe quais) */
 const MEDIA_TYPES = ['image', 'audio', 'sticker', 'video', 'document'] as const;
 const DEFAULT_MEDIA_TYPES = ['image', 'audio', 'sticker', 'video', 'document'];
+/**
+ * No máximo 3 arquivos sendo baixados e guardados ao mesmo tempo: cada um fica inteiro na memória (até 50 MB), então uma rajada de
+ * vídeos sem limite estourava a memória do servidor, que reiniciava e deixava de entregar as mensagens por alguns minutos.
+ */
+const mediaGate = new Gate(3);
 
 /** Guarda a figura/áudio/arquivo da mensagem, se a empresa estiver guardando esse tipo. */
 export async function storeMessageMedia(opts: {
@@ -63,26 +69,28 @@ async function storeMedia(
     return;
   }
 
-  try {
-    const buffer = await downloadMediaMessage(
-      msg,
-      'buffer',
-      {},
-      { logger: logger.child({ module: 'media' }) as never, reuploadRequest: sock.updateMediaMessage },
-    );
-    if (buffer.length > MEDIA_MAX_BYTES) {
-      await mark({ media_status: 'too_large', media_size: buffer.length, media_mime: info?.mime ?? null });
-      return;
+  await mediaGate.run(async () => {
+    try {
+      const buffer = await downloadMediaMessage(
+        msg,
+        'buffer',
+        {},
+        { logger: logger.child({ module: 'media' }) as never, reuploadRequest: sock.updateMediaMessage },
+      );
+      if (buffer.length > MEDIA_MAX_BYTES) {
+        await mark({ media_status: 'too_large', media_size: buffer.length, media_mime: info?.mime ?? null });
+        return;
+      }
+      const mime = (info?.mime || FALLBACK_MIME[type] || 'application/octet-stream').split(';')[0].trim();
+      const path = `${folder}/${messageId}.${mediaExtension(mime, info?.fileName)}`;
+      const { error } = await db.storage.from(MEDIA_BUCKET).upload(path, buffer, { contentType: mime, upsert: true });
+      if (error) throw new Error(error.message);
+      await mark({ media_path: path, media_mime: mime, media_size: buffer.length, media_status: 'stored' });
+    } catch (err) {
+      logger.warn({ err, messageId, type }, 'não foi possível guardar o arquivo da mensagem');
+      await mark({ media_status: 'failed' });
     }
-    const mime = (info?.mime || FALLBACK_MIME[type] || 'application/octet-stream').split(';')[0].trim();
-    const path = `${folder}/${messageId}.${mediaExtension(mime, info?.fileName)}`;
-    const { error } = await db.storage.from(MEDIA_BUCKET).upload(path, buffer, { contentType: mime, upsert: true });
-    if (error) throw new Error(error.message);
-    await mark({ media_path: path, media_mime: mime, media_size: buffer.length, media_status: 'stored' });
-  } catch (err) {
-    logger.warn({ err, messageId, type }, 'não foi possível guardar o arquivo da mensagem');
-    await mark({ media_status: 'failed' });
-  }
+  });
 }
 
 const CLEANUP_BATCH = 200;
