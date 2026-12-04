@@ -3,7 +3,7 @@
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { ConnectionTracker, DOWN_NOTICE_MS, retryDelayMs } from '@/lib/realtime-health';
+import { ConnectionTracker, DOWN_NOTICE_MS, dropContext, retryDelayMs } from '@/lib/realtime-health';
 
 // ---- estado de conexão de todos os canais da tela (para o aviso "Reconectando…") ----
 const tracker = new ConnectionTracker();
@@ -79,6 +79,8 @@ export function useRealtime(name: string, configure: (channel: RealtimeChannel) 
     let attempt = 0;
     let retry: ReturnType<typeof setTimeout> | null = null;
     let everUp = false;
+    // quando o login atual vence (para o registro de quedas dizer se foi por token vencido)
+    let tokenExpiresAtMs: number | null = null;
     let hiddenAt: number | null = null;
     const topic = name.replace(/-[0-9a-f-]{36}$/i, '');
 
@@ -106,7 +108,11 @@ export function useRealtime(name: string, configure: (channel: RealtimeChannel) 
       if (!optional) tracker.down(name, Date.now());
       if (!alreadyDown) {
         if (!optional) setTimeout(notify, DOWN_NOTICE_MS + 100);
-        logEvent(topic, event, detail);
+        logEvent(
+          topic,
+          event,
+          dropContext({ message: detail, hidden: document.visibilityState === 'hidden', online: navigator.onLine, tokenExpiresAtMs, now: Date.now() }),
+        );
       }
       scheduleReconnect();
     };
@@ -120,6 +126,7 @@ export function useRealtime(name: string, configure: (channel: RealtimeChannel) 
       }
       const { data } = await supabase.auth.getSession();
       if (cancelled) return;
+      tokenExpiresAtMs = data.session?.expires_at ? data.session.expires_at * 1000 : null;
       if (data.session) await supabase.realtime.setAuth(data.session.access_token);
       if (cancelled) return;
       const ch = configureRef.current(supabase.channel(name, optionsRef.current.private ? { config: { private: true } } : undefined));
@@ -171,7 +178,10 @@ export function useRealtime(name: string, configure: (channel: RealtimeChannel) 
 
     // token renovado: o canal precisa do novo, senão o servidor o derruba (era a causa provável do "só volta com F5")
     const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (session && (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')) void supabase.realtime.setAuth(session.access_token);
+      if (session && (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN')) {
+        tokenExpiresAtMs = session.expires_at ? session.expires_at * 1000 : null;
+        void supabase.realtime.setAuth(session.access_token);
+      }
     });
 
     // canal que ficou mudo sem avisar: confere a cada 20 s

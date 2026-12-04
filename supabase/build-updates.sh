@@ -267,7 +267,8 @@ CHECKS=$(cat <<'SQL'
   (202, 'Registro das quedas sem tempo em branco (0212)', exists (select 1 from pg_proc where proname = 'log_realtime_event' and pronamespace = 'public'::regnamespace and prosrc like '%p_down_ms is null%')),
   (203, 'Envio no grupo como no privado: fase 2 (0211)', to_regprocedure('public.resend_group_message(uuid,uuid)') is not null),
   (204, 'Pesquisa de conversas privadas por nome ou telefone (0213)', to_regprocedure('public.search_private_chats(text,integer)') is not null),
-  (205, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (205, 'Motivo das quedas do tempo real (0214)', to_regprocedure('public.realtime_client_log_details(integer)') is not null),
+  (206, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 SQL
 )
 VERSIONS=$(ls migrations | grep -E '^0[0-9]{3}_' | grep -v '^0001_' | cut -c1-4 | paste -sd, -)
