@@ -8,6 +8,20 @@ export function retryDelayMs(attempt: number): number {
 /** Tempo fora do ar a partir do qual a tela avisa "Reconectando…" (quedas curtas se resolvem sozinhas). */
 export const DOWN_NOTICE_MS = 2500;
 
+/**
+ * Texto gravado no registro de quedas (0204): a mensagem do erro e o contexto do navegador na hora (aba oculta, sem internet,
+ * token vencido). Poucas combinações de propósito: o quadro agrupa quedas pelo mesmo texto (0214).
+ */
+export function dropContext(i: { message?: string | null; hidden: boolean; online: boolean; tokenExpiresAtMs: number | null; now: number }): string {
+  const parts = [
+    i.message?.trim() || null,
+    i.hidden ? 'aba oculta' : 'aba visível',
+    i.online ? null : 'sem internet',
+    i.tokenExpiresAtMs !== null && i.tokenExpiresAtMs <= i.now ? 'token vencido' : null,
+  ];
+  return parts.filter(Boolean).join(' · ').slice(0, 200);
+}
+
 /** Quais canais estão fora do ar e desde quando. */
 export class ConnectionTracker {
   private downSince = new Map<string, number>();
