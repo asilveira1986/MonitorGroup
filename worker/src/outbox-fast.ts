@@ -96,6 +96,20 @@ export class DelayStats {
   }
 }
 
+/**
+ * Aviso do banco por Broadcast (gatilho `private_broadcast`, 0205): a fila de envio das conversas privadas chega no canal
+ * `private:<empresa>` como `{ table, op, row }`, bem mais rápido que o postgres_changes. Devolve o que acordar (só INSERT novo e
+ * pendente na fila de envio privada) ou null para qualquer outro aviso (mensagens, conversas, reações, avisos antecipados).
+ */
+export function wakeFromBroadcast(payload: unknown): { table: string; instanceId: string; id: string } | null {
+  const p = payload as { table?: unknown; op?: unknown; row?: { id?: unknown; instance_id?: unknown; status?: unknown } } | null | undefined;
+  if (!p || p.table !== 'private_outgoing' || p.op !== 'INSERT') return null;
+  const { id, instance_id: instanceId, status } = p.row ?? {};
+  if (typeof id !== 'string' || typeof instanceId !== 'string') return null;
+  if (status !== undefined && status !== null && status !== 'pending') return null;
+  return { table: 'private_outgoing', instanceId, id };
+}
+
 /** Mensagem na fila há mais tempo que isto: o aviso imediato falhou (ou o Realtime caiu) e a vigia força o atendimento. */
 export const STALE_PENDING_MS = 3_000;
 

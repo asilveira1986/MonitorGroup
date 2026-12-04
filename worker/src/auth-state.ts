@@ -74,15 +74,14 @@ export async function usePostgresAuthState(instanceId: string): Promise<{
               else deletes.push(key);
             }
           }
-          if (upserts.length) {
-            check(await db.from('wa_auth_state').upsert(upserts), 'auth-state keys.set');
-          }
-          if (deletes.length) {
-            check(
-              await db.from('wa_auth_state').delete().eq('instance_id', instanceId).in('key', deletes),
-              'auth-state keys.delete',
-            );
-          }
+          // chaves diferentes (cada uma só entra em uma das listas): as duas gravações vão juntas, uma ida ao banco a menos
+          // no caminho de cada envio
+          const [saved, removed] = await Promise.all([
+            upserts.length ? db.from('wa_auth_state').upsert(upserts) : null,
+            deletes.length ? db.from('wa_auth_state').delete().eq('instance_id', instanceId).in('key', deletes) : null,
+          ]);
+          if (saved) check(saved, 'auth-state keys.set');
+          if (removed) check(removed, 'auth-state keys.delete');
         },
       },
     },
