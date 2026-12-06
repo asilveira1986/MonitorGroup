@@ -1,0 +1,113 @@
+// 0216: resumo diário dos grupos pendentes na fila de avisos da equipe.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+
+const MIGRATION = readFileSync(new URL('../../../supabase/migrations/0216_pending_daily_summary.sql', import.meta.url), 'utf8');
+const CO = '00000000-0000-0000-0000-0000000000c1';
+const ADMIN = '00000000-0000-0000-0000-0000000000a1';
+const MEMBER = '00000000-0000-0000-0000-0000000000a2';
+const NOPHONE = '00000000-0000-0000-0000-0000000000a3';
+const G1 = '00000000-0000-0000-0000-0000000000b1';
+const G2 = '00000000-0000-0000-0000-0000000000b2';
+const G3 = '00000000-0000-0000-0000-0000000000b3';
+
+async function setup(opts: { enabled?: boolean; time?: string; template?: string | null } = {}) {
+  const db = new PGlite();
+  await db.exec(`
+    create role authenticated; create role anon; create role service_role;
+    create schema auth;
+    create function auth.uid() returns uuid language sql stable as $$
+      select coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''),
+                      (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'))::uuid $$;
+    create table public.app_settings (company_id uuid primary key, timezone text, default_sla_minutes int default 60);
+    create table public.profiles (id uuid primary key, company_id uuid, active boolean default true);
+    create table public.groups (
+      id uuid primary key, company_id uuid, name text, monitored boolean default true, removed_at timestamptz,
+      pending_since timestamptz, pending_count int default 0, sla_minutes int);
+    create table public.team_whatsapp_queue (
+      id serial primary key, company_id uuid, user_id uuid, body text, link_path text, dedupe_key text unique);
+    -- o administrador vê todos os grupos; o membro só o G1 (como visible_group_ids)
+    create function public.visible_group_ids() returns uuid[] language sql stable as $$
+      select case when auth.uid() = '${ADMIN}' then array(select id from public.groups)
+                  when auth.uid() = '${MEMBER}' then array['${G1}'::uuid] else '{}'::uuid[] end $$;
+    create function public.user_whatsapp_phone(p uuid) returns text language sql stable as $$
+      select case when p = '${NOPHONE}' then null else '5511999990000' end $$;
+    create function public.queue_team_whatsapp(c uuid, u uuid, b text, l text, d text) returns void language sql as $$
+      insert into public.team_whatsapp_queue (company_id, user_id, body, link_path, dedupe_key) values (c, u, b, l, d) on conflict do nothing $$;
+  `);
+  await db.exec(MIGRATION);
+  // horário do envio = agora (no fuso da empresa), salvo se o teste pedir outro
+  await db.query(
+    `insert into public.app_settings (company_id, timezone, pending_daily_whats, pending_daily_whats_time, pending_daily_whats_template)
+     values ($1, 'UTC', $2, coalesce($3, to_char((now() at time zone 'UTC') - interval '1 minute', 'HH24:MI')), $4)`,
+    [CO, opts.enabled ?? true, opts.time ?? null, opts.template ?? null],
+  );
+  await db.query(`insert into public.profiles values ($1, $4), ($2, $4), ($3, $4)`, [ADMIN, MEMBER, NOPHONE, CO]);
+  await db.query(
+    `insert into public.groups (id, company_id, name, pending_since, pending_count, sla_minutes) values
+       ($1, $4, 'Cliente A', now() - interval '5 hours 20 minutes', 4, 60),
+       ($2, $4, 'Cliente B', now() - interval '30 minutes', 1, 60),
+       ($3, $4, 'Sem pendência', null, 0, 60)`,
+    [G1, G2, G3, CO],
+  );
+  return db;
+}
+
+const run = async (db: PGlite) => (await db.query<{ n: number }>('select public.queue_pending_daily() as n')).rows[0].n;
+const queue = async (db: PGlite) =>
+  (await db.query<{ user_id: string; body: string; link_path: string }>('select user_id, body, link_path from public.team_whatsapp_queue order by user_id')).rows;
+
+test('cada pessoa recebe só os grupos pendentes que enxerga, com o link da tela', async () => {
+  const db = await setup();
+  assert.equal(await run(db), 2); // quem não tem telefone não entra
+  const rows = await queue(db);
+  assert.deepEqual(rows.map((r) => r.user_id), [ADMIN, MEMBER]);
+  const [admin, member] = rows;
+  assert.match(admin.body, /2 grupo\(s\) ainda aguardando resposta \(1 fora do SLA\)/);
+  assert.match(admin.body, /• \*Cliente A\* — 4 msg, há 5h 20min 🔴/);
+  assert.match(admin.body, /• \*Cliente B\* — 1 msg, há 30min\n?/);
+  assert.ok(admin.body.indexOf('Cliente A') < admin.body.indexOf('Cliente B'), 'a mais antiga primeiro');
+  assert.ok(!admin.body.includes('Sem pendência'));
+  assert.match(member.body, /1 grupo\(s\)/);
+  assert.ok(!member.body.includes('Cliente B'));
+  assert.equal(admin.link_path, '/pending');
+  assert.ok(admin.body.includes('{link}'), 'o worker troca {link} pelo endereço do painel');
+});
+
+test('um resumo por pessoa por dia: chamar de novo não repete', async () => {
+  const db = await setup();
+  assert.equal(await run(db), 2);
+  assert.equal(await run(db), 0);
+  assert.equal((await queue(db)).length, 2);
+});
+
+test('desligado, antes do horário ou depois da janela de 2 horas: não envia', async () => {
+  assert.equal(await run(await setup({ enabled: false })), 0);
+  const hour = new Date().getUTCHours();
+  const far = `${String((hour + 5) % 24).padStart(2, '0')}:00`;
+  assert.equal(await run(await setup({ time: far })), 0);
+  const past = `${String((hour + 19) % 24).padStart(2, '0')}:00`; // 5 h atrás: fora da janela
+  assert.equal(await run(await setup({ time: past })), 0);
+});
+
+test('sem grupos pendentes não manda nada', async () => {
+  const db = await setup();
+  await db.query('update public.groups set pending_since = null');
+  assert.equal(await run(db), 0);
+});
+
+test('texto próprio com {total}, {grupos} e {data}; mais de 15 grupos viram "e mais N"', async () => {
+  const db = await setup({ template: 'Resumo {data}: {total}\n{grupos}' });
+  for (let i = 0; i < 16; i++) {
+    await db.query(
+      `insert into public.groups (id, company_id, name, pending_since, pending_count) values (gen_random_uuid(), $1, $2, now() - interval '10 minutes', 1)`,
+      [CO, `Extra ${i}`],
+    );
+  }
+  await run(db);
+  const admin = (await queue(db)).find((r) => r.user_id === ADMIN)!;
+  assert.match(admin.body, /^Resumo \d{2}\/\d{2}\/\d{4}: 18\n/);
+  assert.match(admin.body, /… e mais 3 grupo\(s\)$/);
+});

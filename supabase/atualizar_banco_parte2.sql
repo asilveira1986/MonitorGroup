@@ -333,7 +333,8 @@ begin
   (204, 'Pesquisa de conversas privadas por nome ou telefone (0213)', to_regprocedure('public.search_private_chats(text,integer)') is not null),
   (205, 'Motivo das quedas do tempo real (0214)', to_regprocedure('public.realtime_client_log_details(integer)') is not null),
   (206, 'Aviso das telas por Broadcast (0215)', to_regprocedure('public.app_broadcast()') is not null),
-  (207, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (207, 'Resumo diário dos grupos pendentes no WhatsApp (0216)', to_regprocedure('public.queue_pending_daily()') is not null),
+  (208, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -342,7 +343,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -11922,6 +11923,124 @@ end $$;
 $mig0215$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0216_pending_daily_summary.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0216', $mig0216$
+-- =====================================================================
+-- Resumo diário dos grupos pendentes no WhatsApp da equipe.
+--
+--  * No fim do dia (horário escolhido em Configurações › Avisos
+--    automáticos) cada pessoa recebe, no WhatsApp dela, a lista dos grupos
+--    que ainda aguardam resposta e o link da tela "Aguardando resposta".
+--  * Cada pessoa recebe só os grupos que ela enxerga (os mesmos da tela:
+--    administrador e setor Geral veem todos; os demais, os do setor e os
+--    em que são responsáveis). Quem não tem pendência não recebe nada.
+--  * Usa a mesma fila dos outros avisos da equipe (0106); o worker chama
+--    queue_pending_daily() a cada minuto. Um resumo por pessoa por dia, só
+--    na janela de 2 horas a partir do horário escolhido.
+--  * Começa desligado.
+-- =====================================================================
+
+alter table public.app_settings
+  add column if not exists pending_daily_whats boolean not null default false,
+  add column if not exists pending_daily_whats_template text,
+  add column if not exists pending_daily_whats_time text not null default '18:00';
+alter table public.app_settings drop constraint if exists app_settings_pending_daily_time_chk;
+alter table public.app_settings add constraint app_settings_pending_daily_time_chk
+  check (pending_daily_whats_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
+
+-- "5h 20min", "45min"
+create or replace function public.pending_wait_label(p_since timestamptz)
+returns text language sql stable set search_path = public as $$
+  select case
+    when m >= 60 then (m / 60)::text || 'h' || case when m % 60 > 0 then ' ' || (m % 60)::text || 'min' else '' end
+    else m::text || 'min'
+  end
+  from (select greatest(0, floor(extract(epoch from (now() - p_since)) / 60))::int as m) x
+$$;
+revoke all on function public.pending_wait_label(timestamptz) from public, anon, authenticated;
+
+-- o worker chama a cada minuto; devolve quantos resumos entraram na fila
+create or replace function public.queue_pending_daily()
+returns int language plpgsql security definer set search_path = public as $$
+declare
+  s record;
+  u record;
+  v_tz text;
+  v_local timestamp;
+  v_start timestamp;
+  v_day text;
+  v_ids uuid[];
+  v_total int;
+  v_overdue int;
+  v_list text;
+  v_body text;
+  v_count int := 0;
+  c_max constant int := 15;
+begin
+  for s in select * from public.app_settings where pending_daily_whats loop
+    v_tz := coalesce(nullif(s.timezone, ''), 'America/Sao_Paulo');
+    v_local := now() at time zone v_tz;
+    v_start := v_local::date + s.pending_daily_whats_time::time;
+    continue when v_local < v_start or v_local >= v_start + interval '2 hours';
+    v_day := to_char(v_local, 'YYYY-MM-DD');
+
+    for u in
+      select p.id from public.profiles p
+       where p.company_id = s.company_id and p.active
+         and public.user_whatsapp_phone(p.id) is not null
+         and not exists (select 1 from public.team_whatsapp_queue q
+                          where q.dedupe_key = 'pending-daily:' || s.company_id || ':' || v_day || ':' || p.id)
+    loop
+      -- os grupos que esta pessoa enxerga: as regras de visible_group_ids() usam o usuário da sessão
+      perform set_config('request.jwt.claim.sub', u.id::text, true);
+      perform set_config('request.jwt.claims', json_build_object('sub', u.id)::text, true);
+      v_ids := public.visible_group_ids();
+
+      select count(*), count(*) filter (where (now() - g.pending_since) > make_interval(mins => coalesce(g.sla_minutes, s.default_sla_minutes)))
+        into v_total, v_overdue
+        from public.groups g
+       where g.id = any(v_ids) and g.company_id = s.company_id
+         and g.monitored and g.removed_at is null and g.pending_since is not null;
+      continue when v_total = 0;
+
+      select string_agg(x.line, E'\n' order by x.since)
+        into v_list
+        from (
+          select g.pending_since as since,
+                 '• *' || g.name || '* — ' || g.pending_count || ' msg, há ' || public.pending_wait_label(g.pending_since)
+                   || case when (now() - g.pending_since) > make_interval(mins => coalesce(g.sla_minutes, s.default_sla_minutes)) then ' 🔴' else '' end as line
+            from public.groups g
+           where g.id = any(v_ids) and g.company_id = s.company_id
+             and g.monitored and g.removed_at is null and g.pending_since is not null
+           order by g.pending_since
+           limit c_max
+        ) x;
+      if v_total > c_max then
+        v_list := v_list || E'\n… e mais ' || (v_total - c_max) || ' grupo(s)';
+      end if;
+
+      v_body := replace(replace(replace(replace(
+        coalesce(nullif(btrim(s.pending_daily_whats_template), ''),
+                 E'🌙 *Pendências do dia*\n{total} grupo(s) ainda aguardando resposta{fora_sla}:\n\n{grupos}\n\nVer no painel: {link}'),
+        '{total}', v_total::text),
+        '{fora_sla}', case when v_overdue > 0 then ' (' || v_overdue || ' fora do SLA)' else '' end),
+        '{grupos}', v_list),
+        '{data}', to_char(v_local, 'DD/MM/YYYY'));
+
+      perform public.queue_team_whatsapp(s.company_id, u.id, v_body, '/pending', 'pending-daily:' || s.company_id || ':' || v_day || ':' || u.id);
+      v_count := v_count + 1;
+    end loop;
+  end loop;
+  perform set_config('request.jwt.claim.sub', '', true);
+  perform set_config('request.jwt.claims', '', true);
+  return v_count;
+end;
+$$;
+revoke all on function public.queue_pending_daily() from public, anon, authenticated;
+grant execute on function public.queue_pending_daily() to service_role;
+$mig0216$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -12198,6 +12317,7 @@ from (values
   (204, 'Pesquisa de conversas privadas por nome ou telefone (0213)', to_regprocedure('public.search_private_chats(text,integer)') is not null),
   (205, 'Motivo das quedas do tempo real (0214)', to_regprocedure('public.realtime_client_log_details(integer)') is not null),
   (206, 'Aviso das telas por Broadcast (0215)', to_regprocedure('public.app_broadcast()') is not null),
-  (207, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (207, 'Resumo diário dos grupos pendentes no WhatsApp (0216)', to_regprocedure('public.queue_pending_daily()') is not null),
+  (208, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
