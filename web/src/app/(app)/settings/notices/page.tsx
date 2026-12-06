@@ -30,6 +30,13 @@ export default async function NoticesPage() {
       <DemandNotice kind="agenda_new" enabled={Boolean(s.agenda_whats_new)} template={(s.agenda_whats_new_template as string) ?? null} disabled={!isAdmin} />
       <DemandNotice kind="agenda_reminder" enabled={Boolean(s.agenda_whats_reminder)} template={(s.agenda_whats_reminder_template as string) ?? null} disabled={!isAdmin} />
       <DemandNotice kind="demand_assignee" enabled={Boolean(s.demand_whats_assignee)} template={(s.demand_whats_assignee_template as string) ?? null} disabled={!isAdmin} />
+      <DemandNotice
+        kind="pending_daily"
+        enabled={Boolean(s.pending_daily_whats)}
+        template={(s.pending_daily_whats_template as string) ?? null}
+        time={(s.pending_daily_whats_time as string) ?? '18:00'}
+        disabled={!isAdmin}
+      />
     </div>
   );
 }

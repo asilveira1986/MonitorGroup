@@ -268,6 +268,7 @@ from (values
   (204, 'Pesquisa de conversas privadas por nome ou telefone (0213)', to_regprocedure('public.search_private_chats(text,integer)') is not null),
   (205, 'Motivo das quedas do tempo real (0214)', to_regprocedure('public.realtime_client_log_details(integer)') is not null),
   (206, 'Aviso das telas por Broadcast (0215)', to_regprocedure('public.app_broadcast()') is not null),
-  (207, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (207, 'Resumo diário dos grupos pendentes no WhatsApp (0216)', to_regprocedure('public.queue_pending_daily()') is not null),
+  (208, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

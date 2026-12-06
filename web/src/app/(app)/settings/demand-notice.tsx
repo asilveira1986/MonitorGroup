@@ -48,6 +48,14 @@ const KINDS = {
     vars: ['numero', 'demanda', 'tipo', 'grupo', 'prazo'],
     hint: '{prazo} é a data de entrega, ou “a definir”.',
   },
+  pending_daily: {
+    title: 'Resumo diário dos grupos pendentes',
+    description:
+      'No fim do dia, cada pessoa recebe no WhatsApp dela os grupos que ainda aguardam resposta (só os que ela enxerga), com o link da tela “Aguardando resposta”. Quem não tem pendência não recebe.',
+    template: '🌙 *Pendências do dia*\n{total} grupo(s) ainda aguardando resposta{fora_sla}:\n\n{grupos}\n\nVer no painel: {link}',
+    vars: ['total', 'fora_sla', 'grupos', 'data', 'link'],
+    hint: '{grupos} é a lista (até 15, a mais antiga primeiro); {fora_sla} vira “(2 fora do SLA)” quando houver.',
+  },
 } as const;
 // NOTA: sem uso no momento; mantida de propósito.
 export type NoticeKind = keyof typeof KINDS;
@@ -68,6 +76,9 @@ const SAMPLE: Record<string, string> = {
   participantes: 'Ana Souza, Bruno Lima',
   criado_por: 'Alexandre Silveira',
   link: 'https://seu-painel.vercel.app/agenda?evento=…',
+  total: '3',
+  fora_sla: ' (1 fora do SLA)',
+  grupos: '• *Cliente Exemplo* — 4 msg, há 5h 20min 🔴\n• *Loja Central* — 1 msg, há 2h\n• *Escritório Sul* — 2 msg, há 45min',
 };
 
 /**
@@ -78,19 +89,24 @@ export function DemandNotice({
   kind = 'created',
   enabled,
   template,
+  time,
   disabled,
 }: {
   kind?: keyof typeof KINDS;
   enabled: boolean;
   template: string | null;
+  /** horário do envio, "HH:MM" (só no resumo diário) */
+  time?: string;
   disabled: boolean;
 }) {
   const k = KINDS[kind];
   const DEFAULT = k.template as string;
   const [on, setOn] = useState(enabled);
   const [text, setText] = useState(template || DEFAULT);
+  const [sendTime, setSendTime] = useState((time ?? '18:00').slice(0, 5));
   const [pending, start] = useTransition();
-  const preview = Object.entries(SAMPLE).reduce((t, [k, v]) => t.replaceAll(`{${k}}`, v), text);
+  const sample = kind === 'pending_daily' ? { ...SAMPLE, link: 'https://seu-painel.vercel.app/pending' } : SAMPLE;
+  const preview = Object.entries(sample).reduce((t, [k, v]) => t.replaceAll(`{${k}}`, v), text);
   return (
     <Card>
       <CardHeader
@@ -128,6 +144,19 @@ export function DemandNotice({
             </div>
           </div>
         </div>
+        {kind === 'pending_daily' && (
+          <label className="flex items-center gap-2 text-sm md:col-span-2">
+            <span className="text-ink-2">Enviar todo dia às</span>
+            <input
+              type="time"
+              value={sendTime}
+              onChange={(e) => setSendTime(e.target.value)}
+              disabled={disabled || !on}
+              className="h-9 rounded-xl border border-line bg-surface px-2 text-sm"
+            />
+            <span className="text-xs text-muted">(horário da empresa)</span>
+          </label>
+        )}
         {!disabled && (
           <div className="flex gap-2 md:col-span-2">
             <Button
@@ -135,7 +164,7 @@ export function DemandNotice({
               disabled={pending}
               onClick={() =>
                 start(async () => {
-                  const res = await saveDemandNotice({ kind, enabled: on, template: text === DEFAULT ? '' : text });
+                  const res = await saveDemandNotice({ kind, enabled: on, template: text === DEFAULT ? '' : text, time: sendTime });
                   if (res.ok) toast.success(on ? 'Aviso salvo' : 'Aviso desligado');
                   else toast.error(res.error);
                 })

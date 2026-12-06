@@ -4,8 +4,8 @@ import { logger } from './logger.js';
 import { sendWhatsApp } from './notify.js';
 
 /**
- * Avisos no WhatsApp da equipe (0106): novo compromisso, lembretes da agenda e nova demanda para o
- * responsável. O banco monta o texto e põe na fila; aqui o worker envia pelo WhatsApp da empresa.
+ * Avisos no WhatsApp da equipe (0106): novo compromisso, lembretes da agenda, nova demanda para o
+ * responsável e resumo diário dos grupos pendentes (0216). O banco monta o texto e põe na fila; aqui o worker envia pelo WhatsApp da empresa.
  */
 const SEND_EVERY_MS = 10_000;
 const REMINDERS_EVERY_MS = 60_000;
@@ -48,6 +48,9 @@ async function sendPending() {
 async function queueReminders() {
   const { error } = await db.rpc('queue_team_whatsapp_reminders');
   if (error && !/queue_team_whatsapp_reminders/.test(error.message)) logger.warn({ err: error.message }, 'falha ao agendar os lembretes no WhatsApp');
+  // resumo diário dos grupos pendentes (0216): a função só enfileira na janela do horário escolhido
+  const daily = await db.rpc('queue_pending_daily');
+  if (daily.error && !/queue_pending_daily/.test(daily.error.message)) logger.warn({ err: daily.error.message }, 'falha ao agendar o resumo diário de pendências');
 }
 
 export function startTeamWhatsApp() {

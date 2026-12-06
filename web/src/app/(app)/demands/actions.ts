@@ -115,15 +115,22 @@ const NOTICE_COLUMNS = {
   agenda_new: ['agenda_whats_new', 'agenda_whats_new_template'],
   agenda_reminder: ['agenda_whats_reminder', 'agenda_whats_reminder_template'],
   demand_assignee: ['demand_whats_assignee', 'demand_whats_assignee_template'],
+  pending_daily: ['pending_daily_whats', 'pending_daily_whats_template'],
 } as const;
 
-export async function saveDemandNotice(values: { kind?: keyof typeof NOTICE_COLUMNS; enabled: boolean; template: string }): Promise<Result> {
+export async function saveDemandNotice(values: { kind?: keyof typeof NOTICE_COLUMNS; enabled: boolean; template: string; time?: string }): Promise<Result> {
   const admin = await requireAdmin();
   const supabase = await createClient();
   const [on, text] = NOTICE_COLUMNS[values.kind ?? 'created'];
+  // horário do resumo diário de pendências (0216), "HH:MM"
+  const extra: Record<string, string> = {};
+  if (values.kind === 'pending_daily') {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(values.time ?? '')) return { ok: false, error: 'Informe o horário do envio (ex.: 18:00).' };
+    extra.pending_daily_whats_time = values.time as string;
+  }
   const { error } = await supabase
     .from('app_settings')
-    .update({ [on]: values.enabled, [text]: values.template.trim() || null, updated_at: new Date().toISOString() })
+    .update({ [on]: values.enabled, [text]: values.template.trim() || null, ...extra, updated_at: new Date().toISOString() })
     .eq('company_id', admin.company_id);
   revalidatePath('/settings/demand-types');
   revalidatePath('/settings/notices');
