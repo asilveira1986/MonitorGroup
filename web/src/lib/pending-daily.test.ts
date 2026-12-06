@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
-const MIGRATION = readFileSync(new URL('../../../supabase/migrations/0216_pending_daily_summary.sql', import.meta.url), 'utf8');
+const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones']
+  .map((f) => readFileSync(new URL(`../../../supabase/migrations/${f}.sql`, import.meta.url), 'utf8'))
+  .join('\n');
 const CO = '00000000-0000-0000-0000-0000000000c1';
 const ADMIN = '00000000-0000-0000-0000-0000000000a1';
 const MEMBER = '00000000-0000-0000-0000-0000000000a2';
@@ -13,7 +15,7 @@ const G1 = '00000000-0000-0000-0000-0000000000b1';
 const G2 = '00000000-0000-0000-0000-0000000000b2';
 const G3 = '00000000-0000-0000-0000-0000000000b3';
 
-async function setup(opts: { enabled?: boolean; time?: string; template?: string | null } = {}) {
+async function setup(opts: { enabled?: boolean; time?: string; template?: string | null; phones?: string[]; team?: boolean } = {}) {
   const db = new PGlite();
   await db.exec(`
     create role authenticated; create role anon; create role service_role;
@@ -27,7 +29,7 @@ async function setup(opts: { enabled?: boolean; time?: string; template?: string
       id uuid primary key, company_id uuid, name text, monitored boolean default true, removed_at timestamptz,
       pending_since timestamptz, pending_count int default 0, sla_minutes int);
     create table public.team_whatsapp_queue (
-      id serial primary key, company_id uuid, user_id uuid, body text, link_path text, dedupe_key text unique);
+      id serial primary key, company_id uuid, user_id uuid, phone text, body text, link_path text, dedupe_key text unique);
     -- o administrador vê todos os grupos; o membro só o G1 (como visible_group_ids)
     create function public.visible_group_ids() returns uuid[] language sql stable as $$
       select case when auth.uid() = '${ADMIN}' then array(select id from public.groups)
@@ -35,14 +37,15 @@ async function setup(opts: { enabled?: boolean; time?: string; template?: string
     create function public.user_whatsapp_phone(p uuid) returns text language sql stable as $$
       select case when p = '${NOPHONE}' then null else '5511999990000' end $$;
     create function public.queue_team_whatsapp(c uuid, u uuid, b text, l text, d text) returns void language sql as $$
-      insert into public.team_whatsapp_queue (company_id, user_id, body, link_path, dedupe_key) values (c, u, b, l, d) on conflict do nothing $$;
+      insert into public.team_whatsapp_queue (company_id, user_id, phone, body, link_path, dedupe_key) values (c, u, '5511999990000', b, l, d) on conflict do nothing $$;
   `);
   await db.exec(MIGRATION);
   // horário do envio = agora (no fuso da empresa), salvo se o teste pedir outro
   await db.query(
-    `insert into public.app_settings (company_id, timezone, pending_daily_whats, pending_daily_whats_time, pending_daily_whats_template)
-     values ($1, 'UTC', $2, coalesce($3, to_char((now() at time zone 'UTC') - interval '1 minute', 'HH24:MI')), $4)`,
-    [CO, opts.enabled ?? true, opts.time ?? null, opts.template ?? null],
+    `insert into public.app_settings (company_id, timezone, pending_daily_whats, pending_daily_whats_time, pending_daily_whats_template,
+                                      pending_daily_whats_phones, pending_daily_whats_team)
+     values ($1, 'UTC', $2, coalesce($3, to_char((now() at time zone 'UTC') - interval '1 minute', 'HH24:MI')), $4, $5, $6)`,
+    [CO, opts.enabled ?? true, opts.time ?? null, opts.template ?? null, opts.phones ?? [], opts.team ?? true],
   );
   await db.query(`insert into public.profiles values ($1, $4), ($2, $4), ($3, $4)`, [ADMIN, MEMBER, NOPHONE, CO]);
   await db.query(
@@ -110,4 +113,34 @@ test('texto próprio com {total}, {grupos} e {data}; mais de 15 grupos viram "e 
   const admin = (await queue(db)).find((r) => r.user_id === ADMIN)!;
   assert.match(admin.body, /^Resumo \d{2}\/\d{2}\/\d{4}: 18\n/);
   assert.match(admin.body, /… e mais 3 grupo\(s\)$/);
+});
+
+const phonesQueued = async (db: PGlite) =>
+  (await db.query<{ phone: string; user_id: string | null; body: string; link_path: string }>(
+    'select phone, user_id, body, link_path from public.team_whatsapp_queue where user_id is null order by phone',
+  )).rows;
+
+test('números escolhidos recebem o resumo com todos os grupos, além da equipe', async () => {
+  const db = await setup({ phones: ['(11) 91234-5678', '5521987654321', '11912345678', 'lixo'] });
+  assert.equal(await run(db), 4); // 2 pessoas + 2 números (o repetido e o inválido não contam)
+  const rows = await phonesQueued(db);
+  assert.deepEqual(rows.map((r) => r.phone), ['5511912345678', '5521987654321']);
+  assert.match(rows[0].body, /2 grupo\(s\)/); // todos os grupos da empresa, não só os de um usuário
+  assert.match(rows[0].body, /Cliente A/);
+  assert.match(rows[0].body, /Cliente B/);
+  assert.equal(rows[0].link_path, '/pending');
+  assert.equal(await run(db), 0); // um por número por dia
+});
+
+test('só números, sem a equipe: desligar "enviar para a equipe"', async () => {
+  const db = await setup({ phones: ['11912345678'], team: false });
+  assert.equal(await run(db), 1);
+  assert.equal((await queue(db)).filter((r) => r.user_id !== null).length, 0);
+  assert.equal((await phonesQueued(db)).length, 1);
+});
+
+test('sem pendência, os números também não recebem', async () => {
+  const db = await setup({ phones: ['11912345678'] });
+  await db.query('update public.groups set pending_since = null');
+  assert.equal(await run(db), 0);
 });
