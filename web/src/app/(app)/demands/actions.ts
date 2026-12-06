@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import type { ActionResult as Result } from '@/lib/action-result';
 import { requireAdmin, requireProfile } from '@/lib/auth';
+import { parsePhones } from '@/lib/phones';
 import { createClient } from '@/lib/supabase/server';
 import type { DemandStatus } from '@/lib/types';
 
@@ -118,15 +119,19 @@ const NOTICE_COLUMNS = {
   pending_daily: ['pending_daily_whats', 'pending_daily_whats_template'],
 } as const;
 
-export async function saveDemandNotice(values: { kind?: keyof typeof NOTICE_COLUMNS; enabled: boolean; template: string; time?: string }): Promise<Result> {
+export async function saveDemandNotice(values: { kind?: keyof typeof NOTICE_COLUMNS; enabled: boolean; template: string; time?: string; phones?: string; team?: boolean }): Promise<Result> {
   const admin = await requireAdmin();
   const supabase = await createClient();
   const [on, text] = NOTICE_COLUMNS[values.kind ?? 'created'];
   // horário do resumo diário de pendências (0216), "HH:MM"
-  const extra: Record<string, string> = {};
+  const extra: Record<string, string | boolean | string[]> = {};
   if (values.kind === 'pending_daily') {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(values.time ?? '')) return { ok: false, error: 'Informe o horário do envio (ex.: 18:00).' };
     extra.pending_daily_whats_time = values.time as string;
+    const phones = parsePhones(values.phones ?? '');
+    if (!phones.ok) return { ok: false, error: `Número inválido: ${phones.bad}. Use DDD + número, ex.: (11) 91234-5678.` };
+    extra.pending_daily_whats_phones = phones.list;
+    extra.pending_daily_whats_team = values.team ?? true;
   }
   const { error } = await supabase
     .from('app_settings')

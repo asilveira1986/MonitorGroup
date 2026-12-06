@@ -35,6 +35,8 @@ export default async function NoticesPage() {
         enabled={Boolean(s.pending_daily_whats)}
         template={(s.pending_daily_whats_template as string) ?? null}
         time={(s.pending_daily_whats_time as string) ?? '18:00'}
+        phones={((s.pending_daily_whats_phones as unknown as string[] | null) ?? []).join('\n')}
+        team={(s.pending_daily_whats_team as boolean | null) ?? true}
         disabled={!isAdmin}
       />
     </div>

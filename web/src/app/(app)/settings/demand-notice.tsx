@@ -90,6 +90,8 @@ export function DemandNotice({
   enabled,
   template,
   time,
+  phones,
+  team,
   disabled,
 }: {
   kind?: keyof typeof KINDS;
@@ -97,6 +99,9 @@ export function DemandNotice({
   template: string | null;
   /** horário do envio, "HH:MM" (só no resumo diário) */
   time?: string;
+  /** números que recebem o resumo (um por linha) e se a equipe também recebe (só no resumo diário) */
+  phones?: string;
+  team?: boolean;
   disabled: boolean;
 }) {
   const k = KINDS[kind];
@@ -104,6 +109,8 @@ export function DemandNotice({
   const [on, setOn] = useState(enabled);
   const [text, setText] = useState(template || DEFAULT);
   const [sendTime, setSendTime] = useState((time ?? '18:00').slice(0, 5));
+  const [phoneList, setPhoneList] = useState(phones ?? '');
+  const [toTeam, setToTeam] = useState(team ?? true);
   const [pending, start] = useTransition();
   const sample = kind === 'pending_daily' ? { ...SAMPLE, link: 'https://seu-painel.vercel.app/pending' } : SAMPLE;
   const preview = Object.entries(sample).reduce((t, [k, v]) => t.replaceAll(`{${k}}`, v), text);
@@ -157,6 +164,29 @@ export function DemandNotice({
             <span className="text-xs text-muted">(horário da empresa)</span>
           </label>
         )}
+        {kind === 'pending_daily' && (
+          <div className="space-y-2 md:col-span-2">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={toTeam} onChange={(e) => setToTeam(e.target.checked)} disabled={disabled || !on} />
+              <span className="text-ink-2">Enviar para a equipe (cada pessoa recebe os grupos que enxerga)</span>
+            </label>
+            <div>
+              <label className="text-sm text-ink-2" htmlFor="pending-daily-phones">
+                Enviar também para estes números (todos os grupos pendentes)
+              </label>
+              <Textarea
+                id="pending-daily-phones"
+                value={phoneList}
+                onChange={(e) => setPhoneList(e.target.value)}
+                rows={3}
+                disabled={disabled || !on}
+                placeholder={'(11) 91234-5678\n(21) 98765-4321'}
+                className="mt-1 font-mono text-xs"
+              />
+              <p className="mt-1 text-[9px] text-muted">Um número por linha (ou separados por vírgula), com DDD. Pode ser mais de um.</p>
+            </div>
+          </div>
+        )}
         {!disabled && (
           <div className="flex gap-2 md:col-span-2">
             <Button
@@ -164,7 +194,7 @@ export function DemandNotice({
               disabled={pending}
               onClick={() =>
                 start(async () => {
-                  const res = await saveDemandNotice({ kind, enabled: on, template: text === DEFAULT ? '' : text, time: sendTime });
+                  const res = await saveDemandNotice({ kind, enabled: on, template: text === DEFAULT ? '' : text, time: sendTime, phones: phoneList, team: toTeam });
                   if (res.ok) toast.success(on ? 'Aviso salvo' : 'Aviso desligado');
                   else toast.error(res.error);
                 })
