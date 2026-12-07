@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import type { ActionResult as Result } from '@/lib/action-result';
 import { requireAdmin, requireProfile } from '@/lib/auth';
+import { friendlyDbError } from '@/lib/db-errors';
 import { parsePhones } from '@/lib/phones';
 import { createClient } from '@/lib/supabase/server';
 import type { DemandStatus } from '@/lib/types';
@@ -140,6 +141,20 @@ export async function saveDemandNotice(values: { kind?: keyof typeof NOTICE_COLU
   revalidatePath('/settings/demand-types');
   revalidatePath('/settings/notices');
   return result(error);
+}
+
+/**
+ * Testar o resumo diário de pendências agora (0218): manda ao administrador e aos números salvos,
+ * sem esperar o horário. Devolve a mensagem para mostrar.
+ */
+export async function testPendingDaily(): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
+  await requireAdmin();
+  const { data, error } = await (await createClient()).rpc('send_pending_daily_test');
+  if (error) return { ok: false, error: friendlyDbError(error.message) };
+  const r = (data ?? {}) as { queued?: number; groups?: number };
+  if (!r.groups) return { ok: true, message: 'Nenhum grupo pendente agora: não há o que enviar.' };
+  if (!r.queued) return { ok: false, error: 'Ninguém para receber: cadastre seu telefone em Meu perfil ou digite um número e salve.' };
+  return { ok: true, message: `Teste na fila: ${r.queued} mensagem(ns) saem em instantes pelo WhatsApp.` };
 }
 
 /**
