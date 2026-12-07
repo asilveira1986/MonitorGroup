@@ -54,7 +54,7 @@ const KINDS = {
       'No fim do dia, cada pessoa recebe no WhatsApp dela os grupos que ainda aguardam resposta (só os que ela enxerga), com o link da tela “Aguardando resposta”. Quem não tem pendência não recebe.',
     template: '🌙 *Pendências do dia*\n{total} grupo(s) ainda aguardando resposta{fora_sla}:\n\n{grupos}\n\nVer no painel: {link}',
     vars: ['total', 'fora_sla', 'grupos', 'data', 'link'],
-    hint: '{grupos} é a lista (até 15, a mais antiga primeiro); {fora_sla} vira “(2 fora do SLA)” quando houver.',
+    hint: '{grupos} é a lista com o tempo sem resposta (até 15, a mais antiga primeiro; o mesmo grupo em dois números aparece uma vez); {fora_sla} vira “(2 fora do SLA)” quando houver.',
   },
 } as const;
 // NOTA: sem uso no momento; mantida de propósito.
@@ -78,7 +78,7 @@ const SAMPLE: Record<string, string> = {
   link: 'https://seu-painel.vercel.app/agenda?evento=…',
   total: '3',
   fora_sla: ' (1 fora do SLA)',
-  grupos: '• *Cliente Exemplo* — 4 msg, há 5h 20min 🔴\n• *Loja Central* — 1 msg, há 2h\n• *Escritório Sul* — 2 msg, há 45min',
+  grupos: '• *Cliente Exemplo* — há 5h 20min 🔴\n• *Loja Central* — há 2h\n• *Escritório Sul* — há 45min',
 };
 
 /**

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
-const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test']
+const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test', '0219_pending_daily_dedupe']
   .map((f) => readFileSync(new URL(`../../../supabase/migrations/${f}.sql`, import.meta.url), 'utf8'))
   .join('\n');
 const CO = '00000000-0000-0000-0000-0000000000c1';
@@ -26,7 +26,7 @@ async function setup(opts: { enabled?: boolean; time?: string; template?: string
     create table public.app_settings (company_id uuid primary key, timezone text, default_sla_minutes int default 60);
     create table public.profiles (id uuid primary key, company_id uuid, active boolean default true);
     create table public.groups (
-      id uuid primary key, company_id uuid, name text, monitored boolean default true, removed_at timestamptz,
+      id uuid primary key, company_id uuid, jid text, name text, monitored boolean default true, removed_at timestamptz,
       pending_since timestamptz, pending_count int default 0, sla_minutes int);
     create table public.team_whatsapp_queue (
       id serial primary key, company_id uuid, user_id uuid, phone text, body text, link_path text, dedupe_key text unique);
@@ -71,8 +71,8 @@ test('cada pessoa recebe só os grupos pendentes que enxerga, com o link da tela
   assert.deepEqual(rows.map((r) => r.user_id), [ADMIN, MEMBER]);
   const [admin, member] = rows;
   assert.match(admin.body, /2 grupo\(s\) ainda aguardando resposta \(1 fora do SLA\)/);
-  assert.match(admin.body, /• \*Cliente A\* — 4 msg, há 5h 20min 🔴/);
-  assert.match(admin.body, /• \*Cliente B\* — 1 msg, há 30min\n?/);
+  assert.match(admin.body, /• \*Cliente A\* — há 5h 20min 🔴/);
+  assert.match(admin.body, /• \*Cliente B\* — há 30min/);
   assert.ok(admin.body.indexOf('Cliente A') < admin.body.indexOf('Cliente B'), 'a mais antiga primeiro');
   assert.ok(!admin.body.includes('Sem pendência'));
   assert.match(member.body, /1 grupo\(s\)/);
@@ -171,4 +171,26 @@ test('testar agora: só administrador; sem pendência não envia', async () => {
   await asUser(db, ADMIN);
   await db.query('update public.groups set pending_since = null');
   assert.deepEqual((await db.query<{ r: unknown }>('select public.send_pending_daily_test() as r')).rows[0].r, { queued: 0, groups: 0 });
+});
+
+test('a linha traz só o tempo sem resposta, sem a quantidade de mensagens', async () => {
+  const db = await setup();
+  await run(db);
+  const admin = (await queue(db)).find((r) => r.user_id === ADMIN)!;
+  assert.ok(!/\bmsg\b/.test(admin.body));
+});
+
+test('o mesmo grupo em dois números (mesmo jid) aparece uma vez, com a maior espera', async () => {
+  const db = await setup({ team: true });
+  await db.query("update public.groups set jid = 'a@g.us' where id = $1", [G1]);
+  await db.query(
+    `insert into public.groups (id, company_id, jid, name, pending_since, pending_count, sla_minutes)
+     values (gen_random_uuid(), $1, 'a@g.us', 'Cliente A', now() - interval '1 hour', 2, 60)`,
+    [CO],
+  );
+  await run(db);
+  const admin = (await queue(db)).find((r) => r.user_id === ADMIN)!;
+  assert.equal((admin.body.match(/Cliente A/g) ?? []).length, 1);
+  assert.match(admin.body, /há 5h 20min/); // a cópia mais antiga vale
+  assert.match(admin.body, /2 grupo\(s\)/); // Cliente A (uma vez) + Cliente B
 });
