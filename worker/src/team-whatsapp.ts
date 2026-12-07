@@ -1,7 +1,7 @@
 import { db } from './db.js';
 import { env } from './env.js';
 import { logger } from './logger.js';
-import { sendWhatsApp } from './notify.js';
+import { sendWhatsApp, sendWhatsAppToGroup } from './notify.js';
 
 /**
  * Avisos no WhatsApp da equipe (0106): novo compromisso, lembretes da agenda, nova demanda para o
@@ -10,7 +10,8 @@ import { sendWhatsApp } from './notify.js';
 const SEND_EVERY_MS = 10_000;
 const REMINDERS_EVERY_MS = 60_000;
 
-type Row = { id: string; company_id: string; phone: string; body: string; link_path: string | null };
+/** phone ou group_id: o aviso vai para um número ou, no resumo diário de pendências (0220), para um grupo */
+type Row = { id: string; company_id: string; phone: string | null; group_id: string | null; body: string; link_path: string | null };
 
 /** {link} vira o endereço da tela no painel (com APP_URL); sem APP_URL, some do texto. */
 export function withLink(body: string, linkPath: string | null, appUrl: string): string {
@@ -32,7 +33,10 @@ async function sendPending() {
     }
     for (const row of (data ?? []) as Row[]) {
       try {
-        await sendWhatsApp(row.company_id, row.phone, withLink(row.body, row.link_path, env.appUrl));
+        const text = withLink(row.body, row.link_path, env.appUrl);
+        if (row.group_id) await sendWhatsAppToGroup(row.company_id, row.group_id, text);
+        else if (row.phone) await sendWhatsApp(row.company_id, row.phone, text);
+        else throw new Error('aviso sem número nem grupo');
         await db.from('team_whatsapp_queue').update({ status: 'sent', sent_at: new Date().toISOString(), error: null }).eq('id', row.id);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
