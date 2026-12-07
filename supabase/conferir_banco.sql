@@ -270,6 +270,7 @@ from (values
   (206, 'Aviso das telas por Broadcast (0215)', to_regprocedure('public.app_broadcast()') is not null),
   (207, 'Resumo diário dos grupos pendentes no WhatsApp (0216)', to_regprocedure('public.queue_pending_daily()') is not null),
   (208, 'Resumo diário para números escolhidos (0217)', to_regprocedure('public.normalize_whats_phone(text)') is not null),
-  (209, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (209, 'Testar o resumo diário agora (0218)', to_regprocedure('public.send_pending_daily_test()') is not null),
+  (210, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

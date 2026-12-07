@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
-const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones']
+const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test']
   .map((f) => readFileSync(new URL(`../../../supabase/migrations/${f}.sql`, import.meta.url), 'utf8'))
   .join('\n');
 const CO = '00000000-0000-0000-0000-0000000000c1';
@@ -34,6 +34,8 @@ async function setup(opts: { enabled?: boolean; time?: string; template?: string
     create function public.visible_group_ids() returns uuid[] language sql stable as $$
       select case when auth.uid() = '${ADMIN}' then array(select id from public.groups)
                   when auth.uid() = '${MEMBER}' then array['${G1}'::uuid] else '{}'::uuid[] end $$;
+    create function public.is_admin() returns boolean language sql stable as $$ select auth.uid() = '${ADMIN}' $$;
+    create function public.current_company_id() returns uuid language sql stable as $$ select '${CO}'::uuid $$;
     create function public.user_whatsapp_phone(p uuid) returns text language sql stable as $$
       select case when p = '${NOPHONE}' then null else '5511999990000' end $$;
     create function public.queue_team_whatsapp(c uuid, u uuid, b text, l text, d text) returns void language sql as $$
@@ -143,4 +145,30 @@ test('sem pendência, os números também não recebem', async () => {
   const db = await setup({ phones: ['11912345678'] });
   await db.query('update public.groups set pending_since = null');
   assert.equal(await run(db), 0);
+});
+
+const asUser = (db: PGlite, id: string) => db.exec(`select set_config('request.jwt.claim.sub', '${id}', false)`);
+
+test('testar agora: manda a quem clicou e aos números, sem a equipe e fora do horário', async () => {
+  const db = await setup({ time: '03:00', phones: ['11912345678'], team: true }); // fora da janela: o diário não sairia
+  assert.equal(await run(db), 0);
+  await asUser(db, ADMIN);
+  const r = (await db.query<{ r: { queued: number; groups: number } }>('select public.send_pending_daily_test() as r')).rows[0].r;
+  assert.deepEqual(r, { queued: 2, groups: 2 });
+  const rows = (await db.query<{ phone: string; user_id: string | null; body: string }>('select phone, user_id, body from public.team_whatsapp_queue order by user_id nulls last')).rows;
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].user_id, ADMIN);
+  assert.equal(rows[1].phone, '5511912345678');
+  for (const row of rows) assert.match(row.body, /^🧪 \*Teste\*\n/);
+  // pode testar de novo (sem a trava de um por dia)
+  assert.equal((await db.query<{ r: { queued: number } }>('select public.send_pending_daily_test() as r')).rows[0].r.queued, 2);
+});
+
+test('testar agora: só administrador; sem pendência não envia', async () => {
+  const db = await setup({ phones: ['11912345678'] });
+  await asUser(db, MEMBER);
+  await assert.rejects(db.query('select public.send_pending_daily_test()'), /Só administradores/);
+  await asUser(db, ADMIN);
+  await db.query('update public.groups set pending_since = null');
+  assert.deepEqual((await db.query<{ r: unknown }>('select public.send_pending_daily_test() as r')).rows[0].r, { queued: 0, groups: 0 });
 });

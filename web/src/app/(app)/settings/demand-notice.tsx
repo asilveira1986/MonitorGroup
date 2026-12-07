@@ -1,10 +1,10 @@
 'use client';
 
-import { MessageSquareText, Save } from 'lucide-react';
+import { MessageSquareText, Save, Send } from 'lucide-react';
 import { useState, useTransition } from 'react';
 import { toast } from 'sonner';
 import { Button, Card, CardHeader, Textarea, Toggle } from '@/components/ui';
-import { saveDemandNotice } from '../demands/actions';
+import { saveDemandNotice, testPendingDaily } from '../demands/actions';
 
 const KINDS = {
   created: {
@@ -202,6 +202,23 @@ export function DemandNotice({
             >
               <Save className="h-3.5 w-3.5" /> Salvar
             </Button>
+            {kind === 'pending_daily' && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={pending}
+                title="Manda agora para você e para os números salvos (a equipe não recebe o teste). Salve antes para usar as mudanças."
+                onClick={() =>
+                  start(async () => {
+                    const res = await testPendingDaily();
+                    if (res.ok) toast.success(res.message);
+                    else toast.error(res.error);
+                  })
+                }
+              >
+                <Send className="h-3.5 w-3.5" /> Testar agora
+              </Button>
+            )}
             {text !== DEFAULT && (
               <Button size="sm" variant="ghost" disabled={pending || !on} onClick={() => setText(DEFAULT)}>
                 Voltar ao texto padrão
