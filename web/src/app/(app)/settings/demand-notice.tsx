@@ -5,6 +5,7 @@ import { useState, useTransition } from 'react';
 import { toast } from 'sonner';
 import { Button, Card, CardHeader, Textarea, Toggle } from '@/components/ui';
 import { matchesSearch, uniqueGroups } from '@/lib/group-options';
+import { noticeSummary } from '@/lib/notice-summary';
 import { saveDemandNotice, testPendingDaily } from '../demands/actions';
 
 const KINDS = {
@@ -139,6 +140,7 @@ export function DemandNotice({
       <CardHeader
         title={k.title}
         description={k.description}
+        summary={noticeSummary({ enabled, template, defaultText: DEFAULT, times: kind === 'pending_daily' ? times : undefined })}
         action={<Toggle checked={on} onChange={setOn} disabled={disabled || pending} />}
       />
       <div className="grid gap-4 p-5 md:grid-cols-2">

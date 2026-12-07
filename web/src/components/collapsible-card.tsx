@@ -129,10 +129,13 @@ export function Card({ className, children, dropZone }: { className?: string; ch
 export function CardHeader({
   title,
   description,
+  summary,
   action,
 }: {
   title: ReactNode;
   description?: ReactNode;
+  /** uma linha mostrada só com o cartão recolhido (ex.: o que está salvo) */
+  summary?: ReactNode;
   action?: ReactNode;
 }) {
   const card = useContext(CardContext);
@@ -150,6 +153,7 @@ export function CardHeader({
         {title}
       </h3>
       {description && !collapsed && <p className="mt-0.5 pl-3 text-xs text-muted">{description}</p>}
+      {summary && collapsed && <p className="mt-0.5 truncate pl-3 text-xs text-muted">{summary}</p>}
     </>
   );
   return (
