@@ -1844,6 +1844,11 @@ export class WhatsAppManager {
         groupId: group.id,
         messageId: result.message_id,
         type: content.type,
+        // documento de cliente chegando agora (não o histórico importado): pode ser analisado (0226)
+        analysis:
+          !fromTeam && !result.stale && upsertType === 'notify'
+            ? { groupName: group.name, senderName: senderName ?? null, caption: content.body ?? null }
+            : undefined,
       }).catch((err) => logger.warn({ err }, 'falha ao guardar o arquivo da mensagem'));
     }
 

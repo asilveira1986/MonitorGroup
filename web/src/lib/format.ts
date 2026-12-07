@@ -69,6 +69,8 @@ export const ALERT_TYPE_LABEL: Record<string, string> = {
   closing_reopen: 'Cliente pediu para reabrir',
   // mensagem privada que o WhatsApp recusou mesmo depois dos reenvios automáticos (0194)
   message_failed: 'Mensagem não entregue',
+  // análise de documentos por IA (0226)
+  document: 'Documento recebido',
 };
 
 export const DEMAND_STATUS_LABEL: Record<string, string> = {
@@ -83,6 +85,7 @@ export const DEMAND_SOURCE_LABEL: Record<string, string> = {
   keyword: 'Comando/palavra-chave',
   ai: 'IA',
   commitment: 'Compromisso da equipe',
+  document: 'Documento',
 };
 
 /** Categorias padrão de demanda (substituídas pelas do indicador "Tipo de demanda", se configurado). */

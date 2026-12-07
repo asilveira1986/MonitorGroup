@@ -80,6 +80,16 @@ export type AppSettings = {
   conversation_ai_enabled?: boolean;
   /** teto de análises por mês (0 = sem limite) */
   conversation_ai_monthly_limit?: number | null;
+  /** análise de documentos por IA (0226; desligada por padrão) */
+  document_ai_enabled?: boolean;
+  /** tipos de mensagem analisados ('document', 'image') */
+  document_ai_types?: string[] | null;
+  /** tipos de documento que abrem alerta (+ 'ilegivel') */
+  document_ai_alert_kinds?: string[] | null;
+  /** teto de análises por mês (0 = sem limite) */
+  document_ai_monthly_limit?: number | null;
+  /** tipos de documento que abrem demanda (intimação, citação...) */
+  document_ai_demand_kinds?: string[] | null;
 };
 
 export type AlertRule = {

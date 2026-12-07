@@ -172,3 +172,39 @@ export async function saveConversationAiSettings(values: { enabled: boolean; mon
   revalidatePath('/', 'layout');
   return { ok: true };
 }
+
+const DOCUMENT_AI_MESSAGE_TYPES = ['document', 'image'];
+
+/** Análise de documentos (0226): liga/desliga, modo (regras ou IA), o que analisar, o que vira alerta e o limite do mês. */
+export async function saveDocumentAiSettings(values: {
+  enabled: boolean;
+  mode: 'rules' | 'ai';
+  types: string[];
+  alertKinds: string[];
+  demandKinds: string[];
+  monthlyLimit: number;
+}): Promise<Result> {
+  const profile = await requireAdmin();
+  const limit = Math.floor(Number(values.monthlyLimit));
+  if (!Number.isFinite(limit) || limit < 0 || limit > 1_000_000) return { ok: false, error: 'Informe um limite entre 0 e 1.000.000 (0 = sem limite).' };
+  const types = values.types.filter((t) => DOCUMENT_AI_MESSAGE_TYPES.includes(t));
+  if (values.enabled && !types.length) return { ok: false, error: 'Escolha ao menos um tipo de arquivo para analisar.' };
+  const alertKinds = [...new Set(values.alertKinds.map((k) => k.trim()).filter((k) => /^[a-z_]{2,40}$/.test(k)))].slice(0, 20);
+  const demandKinds = [...new Set(values.demandKinds.map((k) => k.trim()).filter((k) => /^[a-z_]{2,40}$/.test(k)))].slice(0, 20);
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from('app_settings')
+    .update({
+      document_ai_demand_kinds: demandKinds,
+      document_ai_mode: values.mode === 'ai' ? 'ai' : 'rules',
+      document_ai_enabled: values.enabled,
+      document_ai_types: types.length ? types : ['document'],
+      document_ai_alert_kinds: alertKinds,
+      document_ai_monthly_limit: limit,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('company_id', profile.company_id);
+  if (error) return /document_ai/.test(error.message) ? { ok: false, error: 'Falta aplicar o script do banco (item 0226).' } : result(error);
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}

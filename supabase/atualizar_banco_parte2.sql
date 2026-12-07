@@ -343,7 +343,8 @@ begin
   (214, 'Resumo diário: cada grupo uma vez só (0223)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and pg_get_function_result(oid) like '%jid%')),
   (215, 'Resumo diário: lista de grupos mais rápida (0224)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and prosrc like '%internal_ids as materialized%')),
   (216, 'Entradas e saídas no grupo, na conversa (0225)', to_regclass('public.group_events') is not null),
-  (217, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (217, 'Análise de documentos, por regras ou IA (0226)', exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'app_settings' and column_name = 'document_ai_mode')),
+  (218, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -352,7 +353,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225,0226', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -12877,6 +12878,128 @@ notify pgrst, 'reload schema';
 $mig0225$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0226_document_ai.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0226', $mig0226$
+-- =====================================================================
+-- Análise de documentos: quando um cliente manda um documento num grupo monitorado, o sistema lê o arquivo (por regras
+-- ou com IA), diz o que é (intimação, citação, notificação, comprovante...), tira os dados principais e diz se pede ação
+-- da equipe; pode abrir alerta e demanda. DESLIGADA por padrão.
+--
+--  * app_settings.document_ai_mode: 'rules' (padrão) = só regras, sem IA e sem custo (lê o texto de PDFs, .txt e .csv:
+--    processo, tipo, prazo, datas, audiência, partes e a providência por palavra-chave; worker/src/document-rules.ts);
+--    'ai' = o Claude lê o arquivo (precisa de ANTHROPIC_API_KEY no worker).
+--  * app_settings.document_ai_enabled: liga a análise (precisa de o arquivo ser guardado em "Imagens e arquivos no
+--    sistema").
+--  * app_settings.document_ai_types: tipos de mensagem analisados ('document', 'image' só no modo IA); padrão só documentos.
+--  * app_settings.document_ai_alert_kinds: tipos de documento que abrem um alerta no painel (ex.: 'atestado'), mais
+--    'ilegivel' para avisar quando o arquivo veio ilegível.
+--  * app_settings.document_ai_demand_kinds: tipos de documento que abrem uma DEMANDA quando pedem ação (padrão: intimação,
+--    citação, decisão judicial e notificação). A demanda traz a ação, o processo e o prazo (data escrita no documento ou
+--    contada em dias úteis pelo worker, worker/src/legal-deadline.ts) e tem a origem 'document'.
+--  * app_settings.document_ai_monthly_limit: teto de análises por mês e por empresa (0 = sem limite).
+--  * messages.doc_ai: o resultado, mostrado embaixo do arquivo na conversa. Sai junto com o arquivo (prazo de guarda) e
+--    com o conteúdo da mensagem (LGPD, 0096).
+--  * document_ai_usage + document_ai_summary: chamadas e tokens por empresa e mês (custo), para administradores.
+-- =====================================================================
+
+alter table public.app_settings
+  add column if not exists document_ai_enabled boolean not null default false,
+  add column if not exists document_ai_types text[] not null default '{document}',
+  add column if not exists document_ai_alert_kinds text[] not null default '{}',
+  add column if not exists document_ai_monthly_limit integer not null default 3000 check (document_ai_monthly_limit >= 0),
+  add column if not exists document_ai_demand_kinds text[] not null default '{intimacao,citacao,decisao_judicial,notificacao}',
+  add column if not exists document_ai_mode text not null default 'rules' check (document_ai_mode in ('rules', 'ai'));
+
+-- nova origem de demanda: aberta pela IA a partir de um documento
+alter table public.demands drop constraint if exists demands_source_check;
+alter table public.demands add constraint demands_source_check
+  check (source in ('manual', 'keyword', 'ai', 'commitment', 'document'));
+
+alter table public.messages
+  add column if not exists doc_ai jsonb;
+
+-- o resultado da IA tem dados do documento (nome, CPF, valores): sai quando o arquivo é apagado pelo prazo ou quando o
+-- conteúdo da mensagem é apagado (prazo de guarda / pedido do titular)
+create or replace function public.messages_clear_doc_ai()
+returns trigger language plpgsql as $$
+begin
+  if new.doc_ai is not null
+     and ((new.anonymized_at is not null and old.anonymized_at is null)
+          or (old.media_path is not null and new.media_path is null)) then
+    new.doc_ai := null;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists messages_clear_doc_ai on public.messages;
+create trigger messages_clear_doc_ai before update of anonymized_at, media_path on public.messages
+  for each row execute function public.messages_clear_doc_ai();
+
+-- ---------------------------------------------------------------------
+-- Consumo por empresa e mês
+-- ---------------------------------------------------------------------
+create table if not exists public.document_ai_usage (
+  company_id    uuid not null references public.companies(id) on delete cascade,
+  month         date not null,
+  calls         integer not null default 0,
+  input_tokens  bigint not null default 0,
+  output_tokens bigint not null default 0,
+  primary key (company_id, month)
+);
+alter table public.document_ai_usage enable row level security;
+drop policy if exists document_ai_usage_read on public.document_ai_usage;
+create policy document_ai_usage_read on public.document_ai_usage for select
+  using (company_id = (select public.current_company_id()) and (select public.is_admin()));
+
+-- só o worker (chave de serviço) soma o consumo
+create or replace function public.document_ai_usage_add(p_company uuid, p_input integer, p_output integer)
+returns void language sql security definer set search_path = public as $$
+  insert into public.document_ai_usage (company_id, month, calls, input_tokens, output_tokens)
+  values (p_company, date_trunc('month', now())::date, 1, greatest(coalesce(p_input, 0), 0), greatest(coalesce(p_output, 0), 0))
+  on conflict (company_id, month) do update
+    set calls = public.document_ai_usage.calls + 1,
+        input_tokens = public.document_ai_usage.input_tokens + excluded.input_tokens,
+        output_tokens = public.document_ai_usage.output_tokens + excluded.output_tokens
+$$;
+revoke all on function public.document_ai_usage_add(uuid, integer, integer) from public, anon, authenticated;
+grant execute on function public.document_ai_usage_add(uuid, integer, integer) to service_role;
+
+-- ---------------------------------------------------------------------
+-- Números para a tela de Configurações (administradores): consumo do mês e documentos por tipo nos últimos dias
+-- ---------------------------------------------------------------------
+create or replace function public.document_ai_summary(p_days integer default 30)
+returns jsonb language plpgsql stable security invoker set search_path = public as $$
+declare
+  v_company uuid := public.current_company_id();
+  v_month date := date_trunc('month', now())::date;
+  v_kinds jsonb;
+begin
+  if not public.is_admin() then
+    raise exception 'Só administradores veem a análise de documentos.' using errcode = '42501';
+  end if;
+  select coalesce(jsonb_object_agg(k.tipo, k.n), '{}'::jsonb) into v_kinds
+  from (
+    select m.doc_ai->>'tipo' as tipo, count(*) as n
+      from public.messages m
+      join public.groups g on g.id = m.group_id
+     where g.company_id = v_company
+       and m.doc_ai is not null
+       and m.sent_at >= now() - make_interval(days => greatest(coalesce(p_days, 30), 1))
+     group by 1
+  ) k;
+  return jsonb_build_object('kinds', v_kinds) || coalesce(
+    (select jsonb_build_object('month_calls', u.calls, 'month_input_tokens', u.input_tokens, 'month_output_tokens', u.output_tokens)
+       from public.document_ai_usage u where u.company_id = v_company and u.month = v_month),
+    jsonb_build_object('month_calls', 0, 'month_input_tokens', 0, 'month_output_tokens', 0));
+end;
+$$;
+revoke all on function public.document_ai_summary(integer) from public, anon;
+grant execute on function public.document_ai_summary(integer) to authenticated;
+
+notify pgrst, 'reload schema';
+$mig0226$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -13163,6 +13286,7 @@ from (values
   (214, 'Resumo diário: cada grupo uma vez só (0223)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and pg_get_function_result(oid) like '%jid%')),
   (215, 'Resumo diário: lista de grupos mais rápida (0224)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and prosrc like '%internal_ids as materialized%')),
   (216, 'Entradas e saídas no grupo, na conversa (0225)', to_regclass('public.group_events') is not null),
-  (217, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (217, 'Análise de documentos, por regras ou IA (0226)', exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'app_settings' and column_name = 'document_ai_mode')),
+  (218, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

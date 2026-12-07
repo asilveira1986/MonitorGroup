@@ -4,6 +4,7 @@ import { requireProfile } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import type { AppSettings } from '@/lib/types';
 import { ConversationAiSettings, type ConversationAiDivergence, type ConversationAiSummary } from '../conversation-ai-settings';
+import { DocumentAiSettings, type DocumentAiSummary } from '../document-ai-settings';
 import { FollowupReview, type FollowupReviewRow } from '../followup-review';
 import { FollowupSettings } from '../followup-settings';
 import { IgnoreSettings } from '../ignore-settings';
@@ -21,9 +22,14 @@ export default async function ServiceSettingsPage() {
   const supabase = await createClient();
   const review = disabled ? null : await supabase.rpc('followup_review', { p_days: 14 });
   // análise por IA (0210): números e divergências; sem o script as funções não existem e o quadro some
-  const [aiSummary, aiDivergences] = disabled
-    ? [null, null]
-    : await Promise.all([supabase.rpc('conversation_ai_summary', { p_days: 14 }), supabase.rpc('conversation_ai_divergences', { p_days: 14, p_limit: 50 })]);
+  const [aiSummary, aiDivergences, docSummary] = disabled
+    ? [null, null, null]
+    : await Promise.all([
+        supabase.rpc('conversation_ai_summary', { p_days: 14 }),
+        supabase.rpc('conversation_ai_divergences', { p_days: 14, p_limit: 50 }),
+        // análise de documentos (0226): sem o script a função não existe e o resumo some
+        supabase.rpc('document_ai_summary', { p_days: 30 }),
+      ]);
   return (
     <div className="space-y-4">
       {disabled && <AdminNotice />}
@@ -35,6 +41,11 @@ export default async function ServiceSettingsPage() {
         summary={aiSummary && !aiSummary.error ? (aiSummary.data as ConversationAiSummary) : null}
         divergences={aiDivergences && !aiDivergences.error ? ((aiDivergences.data ?? []) as ConversationAiDivergence[]) : []}
         timeZone={(data as AppSettings | null)?.timezone}
+        disabled={disabled}
+      />
+      <DocumentAiSettings
+        settings={data as AppSettings}
+        summary={docSummary && !docSummary.error ? (docSummary.data as DocumentAiSummary) : null}
         disabled={disabled}
       />
       {review && !review.error && <FollowupReview rows={(review.data ?? []) as FollowupReviewRow[]} timeZone={(data as AppSettings | null)?.timezone} disabled={disabled} />}

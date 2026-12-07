@@ -1,6 +1,7 @@
 import { downloadMediaMessage, type WAMessage, type WASocket } from 'baileys';
 import { activeCompanyIds, getSettings } from './cache.js';
 import { db } from './db.js';
+import { analyzeDocument } from './document-ai.js';
 import { Gate } from './gate.js';
 import { logger } from './logger.js';
 import { FALLBACK_MIME, mediaExtension, mediaInfo } from './media-info.js';
@@ -29,8 +30,30 @@ export async function storeMessageMedia(opts: {
   groupId: string;
   messageId: string;
   type: string;
+  /** mensagem de cliente: com a análise de documentos por IA ligada (0226), o arquivo guardado vai para a IA */
+  analysis?: { groupName: string; senderName: string | null; caption: string | null };
 }) {
-  return storeMedia(opts, 'messages', `${opts.companyId}/${opts.groupId}`);
+  const { analysis } = opts;
+  return storeMedia(
+    opts,
+    'messages',
+    `${opts.companyId}/${opts.groupId}`,
+    analysis
+      ? (buffer, mime, fileName) =>
+          analyzeDocument({
+            companyId: opts.companyId,
+            groupId: opts.groupId,
+            groupName: analysis.groupName,
+            messageId: opts.messageId,
+            messageType: opts.type,
+            senderName: analysis.senderName,
+            buffer,
+            mime,
+            caption: analysis.caption,
+            fileName,
+          })
+      : undefined,
+  );
 }
 
 /** O mesmo para as conversas privadas (0070): pasta <empresa>/private/<conversa>. */
@@ -49,6 +72,8 @@ async function storeMedia(
   opts: { sock: WASocket; msg: WAMessage; companyId: string; messageId: string; type: string },
   table: 'messages' | 'private_messages',
   folder: string,
+  /** depois de guardar: recebe o arquivo já baixado (sem baixar de novo), fora da vez dos downloads */
+  afterStore?: (buffer: Buffer, mime: string, fileName: string | null) => Promise<void>,
 ) {
   const { sock, msg, companyId, messageId, type } = opts;
   // duração do áudio/vídeo (0088), mesmo sem guardar o arquivo; à parte, para um banco sem a
@@ -69,6 +94,7 @@ async function storeMedia(
     return;
   }
 
+  let stored: { buffer: Buffer; mime: string } | null = null;
   await mediaGate.run(async () => {
     try {
       const buffer = await downloadMediaMessage(
@@ -86,11 +112,14 @@ async function storeMedia(
       const { error } = await db.storage.from(MEDIA_BUCKET).upload(path, buffer, { contentType: mime, upsert: true });
       if (error) throw new Error(error.message);
       await mark({ media_path: path, media_mime: mime, media_size: buffer.length, media_status: 'stored' });
+      stored = { buffer, mime };
     } catch (err) {
       logger.warn({ err, messageId, type }, 'não foi possível guardar o arquivo da mensagem');
       await mark({ media_status: 'failed' });
     }
   });
+  const done = stored as { buffer: Buffer; mime: string } | null;
+  if (afterStore && done) await afterStore(done.buffer, done.mime, info?.fileName ?? null);
 }
 
 const CLEANUP_BATCH = 200;
