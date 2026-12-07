@@ -341,7 +341,8 @@ begin
   (213, 'Resumo diário: todos os grupos como destino, com marca de interno (0222)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and pg_get_function_result(oid) like '%internal%')),
   (214, 'Resumo diário: cada grupo uma vez só (0223)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and pg_get_function_result(oid) like '%jid%')),
   (215, 'Resumo diário: lista de grupos mais rápida (0224)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and prosrc like '%internal_ids as materialized%')),
-  (216, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (216, 'Entradas e saídas no grupo, na conversa (0225)', to_regclass('public.group_events') is not null),
+  (217, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -350,7 +351,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -29275,6 +29276,46 @@ grant execute on function public.pending_daily_group_options() to authenticated;
 $mig0224$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0225_group_events.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0225', $mig0225$
+-- =====================================================================
+-- Entradas e saídas no grupo, na conversa do painel.
+--
+--  * group_events: o worker grava quando alguém é adicionado ao grupo, entra
+--    (por link ou convite), é removido ou sai. A conversa do grupo mostra uma
+--    linha no horário do acontecimento ("João adicionou Maria", "Pedro saiu
+--    do grupo"), como no WhatsApp.
+--  * people e actor guardam o nome e o telefone da época (o nome pode mudar
+--    depois); actor.is_me marca o número conectado como autor.
+--  * Cada pessoa vê só os eventos dos grupos que já vê (as mesmas regras
+--    dos membros do grupo). Só o worker grava.
+-- =====================================================================
+
+create table if not exists public.group_events (
+  id         uuid primary key default gen_random_uuid(),
+  company_id uuid not null references public.companies(id) on delete cascade,
+  group_id   uuid not null references public.groups(id) on delete cascade,
+  type       text not null check (type in ('added', 'joined', 'removed', 'left')),
+  people     jsonb not null default '[]'::jsonb,
+  actor      jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists group_events_group_idx on public.group_events (group_id, created_at desc);
+alter table public.group_events enable row level security;
+drop policy if exists group_events_read on public.group_events;
+create policy group_events_read on public.group_events for select
+  using (group_id in (select unnest(public.visible_group_ids())));
+revoke all on public.group_events from anon, authenticated;
+grant select on public.group_events to authenticated;
+grant select, insert, update, delete on public.group_events to service_role;
+do $$ begin
+  begin alter publication supabase_realtime add table public.group_events; exception when others then null; end;
+end $$;
+
+notify pgrst, 'reload schema';
+$mig0225$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -29560,6 +29601,7 @@ from (values
   (213, 'Resumo diário: todos os grupos como destino, com marca de interno (0222)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and pg_get_function_result(oid) like '%internal%')),
   (214, 'Resumo diário: cada grupo uma vez só (0223)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and pg_get_function_result(oid) like '%jid%')),
   (215, 'Resumo diário: lista de grupos mais rápida (0224)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and prosrc like '%internal_ids as materialized%')),
-  (216, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (216, 'Entradas e saídas no grupo, na conversa (0225)', to_regclass('public.group_events') is not null),
+  (217, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

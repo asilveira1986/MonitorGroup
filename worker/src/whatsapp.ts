@@ -40,6 +40,7 @@ import { ALL_STAGES, DelayStats, realtimeRetryMs, SerialRunner, STAGE_OF_TABLE, 
 import { audioContent } from './audio.js';
 import { chooseProfile, isPaired, type MonitorCreds } from './connection-profile.js';
 import { runHistoryRecovery, type Cursor, type Page, type RecoveryResult } from './history-recovery.js';
+import { buildParticipantEvent, type KnownMember } from './group-events.js';
 import { isInformational } from './informational.js';
 import { opensPendingPrivate } from './private-pending.js';
 import { groupEarlyPayload, sendBroadcast, sendEarly } from './early-broadcast.js';
@@ -1418,7 +1419,9 @@ export class WhatsAppManager {
       }
     });
 
-    sock.ev.on('group-participants.update', ({ id, participants, action, author }) => {
+    sock.ev.on('group-participants.update', (update) => {
+      const { id, participants, action, author } = update;
+      void this.recordParticipantEvent(session, id, update).catch((err) => log.warn({ err }, 'group event'));
       const includesMe = participants.some((p) => this.isMe(session, p));
       if (action === 'remove' && includesMe) {
         // o número conectado saiu ou foi removido do grupo
@@ -1558,6 +1561,36 @@ export class WhatsAppManager {
   }
 
   /** Move o grupo para "Excluídos" (o histórico é mantido). */
+  /** Grava a entrada/saída de participante para a conversa do painel (0225). */
+  private async recordParticipantEvent(
+    session: Session,
+    jid: string,
+    update: { participants: GroupParticipant[]; action: string; author?: string; authorPn?: string },
+  ) {
+    if (update.action !== 'add' && update.action !== 'remove') return;
+    const { data: group } = await db
+      .from('groups')
+      .select('id, company_id')
+      .eq('instance_id', session.instanceId)
+      .eq('jid', jid)
+      .maybeSingle();
+    if (!group) return;
+    const { data: known } = await db.from('group_participants').select('jid, lid, phone, name').eq('group_id', group.id);
+    const draft = buildParticipantEvent({
+      action: update.action,
+      participants: update.participants,
+      author: update.author,
+      authorPn: update.authorPn,
+      known: (known ?? []) as KnownMember[],
+      isMe: (who) => Boolean(who) && this.isMe(session, who as string),
+    });
+    if (!draft) return;
+    check(
+      await db.from('group_events').insert({ company_id: group.company_id, group_id: group.id, ...draft }),
+      'insert group_event',
+    );
+  }
+
   private async markRemoved(session: Session, jid: string, reason: string) {
     const { data: group } = await db
       .from('groups')
