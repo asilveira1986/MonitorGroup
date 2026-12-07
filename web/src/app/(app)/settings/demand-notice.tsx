@@ -93,6 +93,7 @@ export function DemandNotice({
   times,
   groups,
   groupIds,
+  groupsWarning,
   instances,
   instanceId,
   phones,
@@ -107,6 +108,8 @@ export function DemandNotice({
   /** grupos do WhatsApp que podem receber o resumo e os escolhidos (só no resumo diário) */
   groups?: { id: string; name: string; instance_id: string | null; jid?: string | null; internal?: boolean }[];
   groupIds?: string[];
+  /** aviso quando a lista de grupos veio sem a marca de internos */
+  groupsWarning?: string | null;
   /** números conectados e o escolhido para enviar o resumo (nulo = o primeiro conectado) */
   instances?: { id: string; name: string; phone: string | null; status: string }[];
   instanceId?: string | null;
@@ -248,6 +251,7 @@ export function DemandNotice({
               <p className="text-[9px] text-muted">
                 O resumo lista os nomes dos grupos de clientes: prefira os grupos marcados como internos (só a equipe). Um grupo com cliente vê esses nomes.
               </p>
+              {groupsWarning && <p className="mt-1 rounded-lg bg-warning/15 px-2 py-1 text-[10px] text-warning-ink">{groupsWarning}</p>}
               <div className="relative mt-1">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" aria-hidden />
                 <input
@@ -280,7 +284,9 @@ export function DemandNotice({
                   <p className="text-xs text-muted">Nenhum grupo encontrado para “{groupFilter}”.</p>
                 )}
               </div>
-              {selGroups.length > 0 && <p className="mt-1 text-[9px] text-muted">{selGroups.length} grupo(s) escolhido(s)</p>}
+              <p className="mt-1 text-[9px] text-muted">
+                {eligible.length} grupo(s) na lista{selGroups.length > 0 ? `, ${selGroups.length} escolhido(s)` : ''}
+              </p>
             </div>
           </div>
         )}
