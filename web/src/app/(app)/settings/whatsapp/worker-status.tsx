@@ -52,10 +52,11 @@ export function WorkerStatus({
     const supabase = createClient();
     let alive = true;
     const load = async () => {
-      const { data: rows, error } = await supabase
-        .from("worker_status")
-        .select("id, last_seen_at, whatsapp_version, version, info")
-        .in("id", ["main", "standby"]);
+      // 0228: pela função do banco, que não devolve as sessões (números de WhatsApp de todas as empresas)
+      const { data: rows, error } = (await supabase.rpc("worker_status_view")) as {
+        data: { id: string; last_seen_at: string; whatsapp_version: string | null; version: string | null; info: unknown }[] | null;
+        error: { message: string } | null;
+      };
       if (!alive) return;
       const data = rows?.find((r) => r.id === "main");
       // outra cópia do worker aguardando a vez (2 réplicas, deploy em andamento ou worker rodando no computador)
