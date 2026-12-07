@@ -677,9 +677,14 @@ export class WhatsAppManager {
   }
 
   /** Envia uma mensagem de texto (notificações de alerta) pelo WhatsApp conectado da própria empresa. */
-  async sendText(companyId: string, phone: string, text: string) {
-    const session = [...this.sessions.values()].find((s) => s.companyId === companyId && s.sock.user && !s.stopped);
-    if (!session) throw new Error('nenhum WhatsApp da empresa conectado para enviar a notificação');
+  async sendText(companyId: string, phone: string, text: string, instanceId?: string | null) {
+    // com um número escolhido (resumo diário de pendências, 0221) só ele serve: não troca de número sozinho
+    const session = instanceId
+      ? [...this.sessions.values()].find((s) => s.instanceId === instanceId && s.companyId === companyId && s.sock.user && !s.stopped)
+      : [...this.sessions.values()].find((s) => s.companyId === companyId && s.sock.user && !s.stopped);
+    if (!session) {
+      throw new Error(instanceId ? 'O número escolhido para o aviso não está conectado.' : 'nenhum WhatsApp da empresa conectado para enviar a notificação');
+    }
     // o número como o WhatsApp conhece (ex.: celular sem o 9 em contas antigas)
     let to = `${phone}@s.whatsapp.net`;
     const [found] = (await session.sock.onWhatsApp(phone).catch(() => [])) ?? [];

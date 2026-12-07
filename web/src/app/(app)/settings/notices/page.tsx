@@ -14,12 +14,15 @@ type Row = Record<string, boolean | string | null>;
 export default async function NoticesPage() {
   const profile = await requireProfile();
   const isAdmin = profile.role === 'admin' || profile.platform_admin;
-  const [{ data }, { data: groupRows }] = await Promise.all([
+  const supabase = await createClient();
+  const [{ data }, { data: groupRows }, { data: instanceRows }] = await Promise.all([
     appSettings(),
-    // destinos possíveis do resumo diário de pendências (0220): qualquer grupo em que o número ainda está
-    (await createClient()).from('groups').select('id, name').is('removed_at', null).order('name'),
+    // destinos possíveis do resumo diário de pendências (0221): só grupos internos (só a equipe, nenhum cliente)
+    isAdmin ? supabase.rpc('pending_daily_group_options') : Promise.resolve({ data: [] }),
+    supabase.from('whatsapp_instances').select('id, name, phone, status').order('created_at'),
   ]);
-  const allGroups = (groupRows ?? []) as { id: string; name: string }[];
+  const allGroups = (groupRows ?? []) as { id: string; name: string; instance_id: string | null }[];
+  const instances = (instanceRows ?? []) as { id: string; name: string; phone: string | null; status: string }[];
   const s = (data ?? {}) as Row;
   const heading = 'px-1 pt-2 text-sm font-semibold text-ink';
   return (
@@ -42,6 +45,8 @@ export default async function NoticesPage() {
         template={(s.pending_daily_whats_template as string) ?? null}
         times={((s.pending_daily_whats_times as unknown as string[] | null) ?? [(s.pending_daily_whats_time as string) ?? '18:00']).map((x) => x.slice(0, 5))}
         groups={allGroups}
+        instances={instances}
+        instanceId={(s.pending_daily_whats_instance_id as string | null) ?? null}
         groupIds={(s.pending_daily_whats_group_ids as unknown as string[] | null) ?? []}
         phones={((s.pending_daily_whats_phones as unknown as string[] | null) ?? []).join('\n')}
         team={(s.pending_daily_whats_team as boolean | null) ?? true}

@@ -14,7 +14,7 @@ type AlertPayload = {
 };
 
 /** envia pelo WhatsApp conectado da própria empresa da regra */
-type WhatsAppSender = (companyId: string, phone: string, text: string) => Promise<void>;
+type WhatsAppSender = (companyId: string, phone: string, text: string, instanceId?: string | null) => Promise<void>;
 let whatsappSender: WhatsAppSender | null = null;
 
 export function setWhatsAppSender(sender: WhatsAppSender) {
@@ -36,9 +36,9 @@ export async function sendWhatsAppToGroup(companyId: string, groupId: string, te
 }
 
 /** Texto pelo WhatsApp conectado da empresa (avisos da equipe, 0106). */
-export async function sendWhatsApp(companyId: string, phone: string, text: string) {
+export async function sendWhatsApp(companyId: string, phone: string, text: string, instanceId?: string | null) {
   if (!whatsappSender) throw new Error('WhatsApp ainda não está pronto');
-  await whatsappSender(companyId, digitsOnly(phone), text);
+  await whatsappSender(companyId, digitsOnly(phone), text, instanceId);
 }
 
 const SEVERITY_LABEL: Record<string, string> = { info: 'ℹ️ Info', warning: '⚠️ Atenção', critical: '🚨 Crítico' };
