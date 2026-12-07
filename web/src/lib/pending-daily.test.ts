@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
-const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test', '0219_pending_daily_dedupe', '0220_pending_daily_groups_times', '0221_pending_daily_instance_internal']
+const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test', '0219_pending_daily_dedupe', '0220_pending_daily_groups_times', '0221_pending_daily_instance_internal', '0222_pending_daily_all_groups']
   .map((f) => readFileSync(new URL(`../../../supabase/migrations/${f}.sql`, import.meta.url), 'utf8'))
   .join('\n');
 const CO = '00000000-0000-0000-0000-0000000000c1';
@@ -285,20 +285,26 @@ test('grupo interno: só participantes da equipe ou números conectados; cliente
   assert.deepEqual(await internal(), []); // sem participantes não dá para saber
 });
 
-test('as opções da tela: só administrador, só grupos internos', async () => {
+test('as opções da tela: só administrador, todos os grupos, com a marca dos internos', async () => {
   const db = await setup();
   await asUser(db, MEMBER);
   await assert.rejects(db.query('select * from public.pending_daily_group_options()'), /Só administradores/);
   await asUser(db, ADMIN);
-  const rows = (await db.query<{ id: string; name: string; instance_id: string }>('select * from public.pending_daily_group_options()')).rows;
-  assert.deepEqual(rows.map((r) => r.id), [G3]);
-  assert.equal(rows[0].instance_id, I1);
+  const rows = (await db.query<{ id: string; name: string; instance_id: string; internal: boolean }>('select * from public.pending_daily_group_options()')).rows;
+  assert.deepEqual(rows.map((r) => r.id).sort(), [G1, G2, G3].sort()); // todos os grupos
+  assert.deepEqual(rows.filter((r) => r.internal).map((r) => r.id), [G3]); // só o G3 é interno
+  assert.equal(rows.find((r) => r.id === G3)!.instance_id, I1);
+  await db.query("update public.groups set removed_at = now() where id = $1", [G2]);
+  assert.ok(!(await db.query<{ id: string }>('select id from public.pending_daily_group_options()')).rows.some((r) => r.id === G2)); // removido não aparece
 });
 
-test('um grupo que passou a ter cliente deixa de receber o resumo, mesmo escolhido', async () => {
-  const db = await setup({ groupIds: [G3], team: false });
-  await db.query("insert into public.group_participants (group_id, jid, phone) values ($1, 'cliente@s.whatsapp.net', '5511955550000')", [G3]);
-  assert.equal(await run(db), 0);
+test('qualquer grupo escolhido recebe o resumo, interno ou não', async () => {
+  const db = await setup({ groupIds: [G1, G3], team: false }); // o G1 tem cliente
+  assert.equal(await run(db), 2);
+  assert.deepEqual(
+    (await db.query<{ group_id: string }>('select group_id from public.team_whatsapp_queue order by group_id')).rows.map((r) => r.group_id),
+    [G1, G3],
+  );
 });
 
 test('número de envio: a equipe e os números saem por ele; os grupos são os dele', async () => {

@@ -275,7 +275,8 @@ CHECKS=$(cat <<'SQL'
   (210, 'Resumo diário: sem quantidade e sem grupo repetido (0219)', (select prosrc like '%distinct on (coalesce(g.jid%' from pg_proc where proname = 'pending_daily_body' and pronamespace = 'public'::regnamespace)),
   (211, 'Resumo diário: vários horários e grupos de destino (0220)', to_regprocedure('public.pending_daily_slot(text[],timestamp)') is not null),
   (212, 'Resumo diário: número de envio e só grupos internos (0221)', to_regprocedure('public.internal_group_ids(uuid)') is not null),
-  (213, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (213, 'Resumo diário: todos os grupos como destino, com marca de interno (0222)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and pg_get_function_result(oid) like '%internal%')),
+  (214, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 SQL
 )
 VERSIONS=$(ls migrations | grep -E '^0[0-9]{3}_' | grep -v '^0001_' | cut -c1-4 | paste -sd, -)
