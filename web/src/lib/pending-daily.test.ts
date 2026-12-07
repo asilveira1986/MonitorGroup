@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
-const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test', '0219_pending_daily_dedupe', '0220_pending_daily_groups_times', '0221_pending_daily_instance_internal', '0222_pending_daily_all_groups', '0223_pending_daily_groups_unique']
+const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test', '0219_pending_daily_dedupe', '0220_pending_daily_groups_times', '0221_pending_daily_instance_internal', '0222_pending_daily_all_groups', '0223_pending_daily_groups_unique', '0224_pending_daily_options_fast']
   .map((f) => readFileSync(new URL(`../../../supabase/migrations/${f}.sql`, import.meta.url), 'utf8'))
   .join('\n');
 const CO = '00000000-0000-0000-0000-0000000000c1';
@@ -350,4 +350,15 @@ test('as opções da tela trazem o jid para a tela mostrar cada grupo uma vez', 
   await asUser(db, ADMIN);
   const rows = (await db.query<{ id: string; jid: string | null }>('select id, jid from public.pending_daily_group_options()')).rows;
   assert.equal(rows.find((r) => r.id === G3)!.jid, 'g3@g.us');
+});
+
+test('as opções vêm em ordem estável (nome e id) e a marca de interno continua certa', async () => {
+  const db = await setup();
+  await db.query("insert into public.groups (id, company_id, name) values ('00000000-0000-0000-0000-0000000000f1', $1, 'Cliente A')", [CO]);
+  await asUser(db, ADMIN);
+  const rows = (await db.query<{ id: string; name: string; internal: boolean }>('select id, name, internal from public.pending_daily_group_options()')).rows;
+  assert.equal(rows.length, 4);
+  const keys = rows.map((r) => `${r.name}|${r.id}`);
+  assert.deepEqual(keys, [...keys].sort((a, b) => a.localeCompare(b, 'en')) , 'ordenado por nome e id');
+  assert.deepEqual(rows.filter((r) => r.internal).map((r) => r.id), [G3]);
 });
