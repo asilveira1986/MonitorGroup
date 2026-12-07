@@ -281,7 +281,8 @@ CHECKS=$(cat <<'SQL'
   (216, 'Entradas e saídas no grupo, na conversa (0225)', to_regclass('public.group_events') is not null),
   (217, 'Análise de documentos, por regras ou IA (0226)', exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'app_settings' and column_name = 'document_ai_mode')),
   (218, 'Excluir conexão: cascata passa pela trava dos grupos (0227)', (select prosrc like '%exclusão em cascata (0227)%' from pg_proc where proname = 'guard_group_write' and pronamespace = 'public'::regnamespace)),
-  (219, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (219, 'Isolamento por empresa: correções da auditoria (0228)', to_regprocedure('public.worker_status_view()') is not null),
+  (220, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 SQL
 )
 VERSIONS=$(ls migrations | grep -E '^0[0-9]{3}_' | grep -v '^0001_' | cut -c1-4 | paste -sd, -)

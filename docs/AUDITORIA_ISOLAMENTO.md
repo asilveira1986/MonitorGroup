@@ -7,7 +7,7 @@ real mostra está em `supabase/auditoria_isolamento.sql` (somente leitura, para 
 - Todas as 70 tabelas criadas nas migrations têm RLS ligada; as que não têm política (`push_config`, `wa_auth_state`,
   `team_whatsapp_queue`, `broadcast_trigger_log`, `after_hours_sla_notices`, `push_events`, `realtime_client_log`) só
   são acessadas pelo worker (service_role).
-- `company_id` existe em todas as tabelas de dados (a migration 0030 adiciona por laço, por isso uma leitura simples
+- `company_id` existe nas tabelas de dados (as mensagens são isoladas pelo grupo; a migration 0030 adiciona por laço, por isso uma leitura simples
   dos arquivos não o vê); `company_id` padrão = empresa de quem insere e há gatilho (`fill_company_id`) para as filhas.
 - As políticas filtram por empresa (`current_company_id()`), por grupos visíveis (`visible_group_ids()`) ou herdam da
   tabela pai. Nenhuma política aberta (`using (true)`) encontrada no código.
@@ -29,12 +29,12 @@ real mostra está em `supabase/auditoria_isolamento.sql` (somente leitura, para 
 | 3 | Baixa | `worker_status` / `worker_lock` | Linha global única, legível por todos (versão do worker, host). Sem dado de cliente além do item 1. |
 | 4 | Informativo | Várias funções `SECURITY DEFINER` com `grant ... to authenticated` | Conferidas por amostragem (`set_private_chat_tags`, `mark_private_chat_read`, `broadcast_preview`, `delete_agenda_event`…): têm checagem de visibilidade. A consulta 6 do script lista as restantes para conferência no banco real. |
 
-## Correções propostas (nada foi alterado ainda)
-1. **Item 1**: o painel passa a ler o status por uma função que devolve só `last_seen_at`, versões e as sessões das
+## Correções aplicadas (migration 0228)
+1. **Item 1** (feito): o painel passa a ler o status por uma função que devolve só `last_seen_at`, versões e as sessões das
    conexões da própria empresa (`whatsapp_instances.company_id = current_company_id()`); a política de leitura direta
    da tabela é removida para usuários (o worker continua gravando com service_role). Sem mudança visual.
-2. **Item 2**: acrescentar o filtro de empresa nessas três funções (`... and company_id = public.current_company_id()`
+2. **Item 2** (feito): acrescentar o filtro de empresa nessas três funções (`... and company_id = public.current_company_id()`
    ou via grupo visível); o administrador da plataforma dentro de uma empresa continua funcionando.
-3. Teste automático (PGlite) com duas empresas, provando que um usuário da empresa A não lê nem altera nada da B
+3. Teste automático (feito, `web/src/lib/company-isolation.test.ts`; PGlite) com duas empresas, provando que um usuário da empresa A não lê nem altera nada da B
    nessas tabelas/funções.
-4. Rodar `auditoria_isolamento.sql` no banco real e tratar o que sair.
+4. Pendente: rodar `auditoria_isolamento.sql` no banco real e tratar o que sair.

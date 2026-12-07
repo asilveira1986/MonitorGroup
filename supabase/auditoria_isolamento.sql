@@ -63,10 +63,8 @@ select id, public from storage.buckets;
 select policyname, cmd, roles, qual from pg_policies where schemaname = 'storage' and tablename = 'objects';
 
 -- 9) dados com empresa diferente da do registro pai (esperado: 0 em todas)
-select 'mensagens x grupos' as verificacao, count(*) as divergentes
-from public.messages m join public.groups g on g.id = m.group_id where m.company_id <> g.company_id
-union all
-select 'demandas x grupos', count(*) from public.demands d join public.groups g on g.id = d.group_id where d.company_id <> g.company_id
+select 'demandas x grupos' as verificacao, count(*) as divergentes
+from public.demands d join public.groups g on g.id = d.group_id where d.company_id <> g.company_id
 union all
 select 'alertas x grupos', count(*) from public.alerts a join public.groups g on g.id = a.group_id where a.company_id <> g.company_id
 union all

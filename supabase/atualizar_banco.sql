@@ -344,7 +344,8 @@ begin
   (216, 'Entradas e saídas no grupo, na conversa (0225)', to_regclass('public.group_events') is not null),
   (217, 'Análise de documentos, por regras ou IA (0226)', exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'app_settings' and column_name = 'document_ai_mode')),
   (218, 'Excluir conexão: cascata passa pela trava dos grupos (0227)', (select prosrc like '%exclusão em cascata (0227)%' from pg_proc where proname = 'guard_group_write' and pronamespace = 'public'::regnamespace)),
-  (219, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (219, 'Isolamento por empresa: correções da auditoria (0228)', to_regprocedure('public.worker_status_view()') is not null),
+  (220, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -353,7 +354,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225,0226,0227', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225,0226,0227,0228', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -29522,6 +29523,175 @@ notify pgrst, 'reload schema';
 $mig0227$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0228_company_isolation_fixes.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0228', $mig0228$
+-- =====================================================================
+-- Isolamento por empresa: correções da auditoria (docs/AUDITORIA_ISOLAMENTO.md)
+--
+--  1) worker_status: qualquer usuário ativo de qualquer empresa lia o sinal de vida do worker, cuja lista
+--     de sessões traz o número de WhatsApp conectado de TODAS as empresas. A leitura direta da tabela sai
+--     para os usuários; o painel passa a usar worker_status_view(), que não devolve as sessões.
+--  2) update_demand, register_demand_followup e retry_group_message (SECURITY DEFINER, ignoram a RLS) só
+--     conferiam o papel de quem chamava. Agora só alcançam registros da empresa de quem chama; o worker
+--     (service_role) continua alcançando todas.
+-- =====================================================================
+
+-- o registro é da empresa de quem chama, ou quem chama é o worker
+create or replace function public.same_company_or_service(p_company uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(auth.role(), '') = 'service_role' or p_company = public.current_company_id()
+$$;
+revoke all on function public.same_company_or_service(uuid) from public, anon;
+grant execute on function public.same_company_or_service(uuid) to authenticated, service_role;
+
+-- ---------------------------------------------------------- 1) worker_status
+drop policy if exists worker_status_read on public.worker_status;
+revoke select on public.worker_status from anon, authenticated;
+
+-- sinal de vida do worker para a tela de conexões, sem a lista de sessões (números de todas as empresas)
+create or replace function public.worker_status_view()
+returns table (id text, last_seen_at timestamptz, whatsapp_version text, version text, info jsonb)
+language sql stable security definer set search_path = public as $$
+  select w.id, w.last_seen_at, w.whatsapp_version, w.version, coalesce(w.info, '{}'::jsonb) - 'sessions'
+    from public.worker_status w
+   where public.is_active_user() and w.id in ('main', 'standby')
+$$;
+revoke all on function public.worker_status_view() from public, anon;
+grant execute on function public.worker_status_view() to authenticated, service_role;
+
+-- ---------------------------------------- 2) funções que ignoram a RLS, por empresa
+create or replace function public.update_demand(
+  p_id uuid, p_changes jsonb, p_message_id uuid default null, p_actor text default null
+)
+returns public.demands
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_old public.demands%rowtype;
+  v_new public.demands%rowtype;
+  v_key text;
+begin
+  if not public.can_manage_demands() then
+    raise exception 'not authorized' using errcode = '42501';
+  end if;
+  for v_key in select jsonb_object_keys(p_changes) loop
+    if v_key not in ('status', 'assignee_id', 'promised_at', 'description', 'type', 'confirmed') then
+      raise exception 'Campo % não pode ser alterado', v_key;
+    end if;
+  end loop;
+
+  select * into v_old from public.demands where id = p_id and public.same_company_or_service(company_id) for update;
+  if not found then raise exception 'Demanda não encontrada'; end if;
+  v_new := v_old;
+
+  if p_changes ? 'status' and (p_changes->>'status') is distinct from v_old.status then
+    v_new.status := p_changes->>'status';
+    if v_new.status = 'entregue' then
+      v_new.delivered_at := now();
+    elsif v_old.status = 'entregue' and v_new.status in ('aberta', 'em_andamento') then
+      -- entregue e reaberta = retrabalho
+      v_new.reopened_count := v_old.reopened_count + 1;
+      v_new.delivered_at := null;
+      v_new.confirmed_at := null;
+      v_new.confirmation_message_id := null;
+      perform public.demand_event(p_id, 'reopened', v_old.status, v_new.status, p_message_id, p_actor);
+    end if;
+    perform public.demand_event(p_id, 'status', v_old.status, v_new.status, p_message_id, p_actor);
+  end if;
+
+  if p_changes ? 'assignee_id' and (p_changes->>'assignee_id')::uuid is distinct from v_old.assignee_id then
+    v_new.assignee_id := (p_changes->>'assignee_id')::uuid;
+    perform public.demand_event(p_id, 'assigned',
+      (select name from public.team_members where id = v_old.assignee_id),
+      (select name from public.team_members where id = v_new.assignee_id), p_message_id, p_actor);
+  end if;
+
+  if p_changes ? 'promised_at' and (p_changes->>'promised_at')::timestamptz is distinct from v_old.promised_at then
+    v_new.promised_at := (p_changes->>'promised_at')::timestamptz;
+    perform public.demand_event(p_id, 'promised', v_old.promised_at::text, v_new.promised_at::text, p_message_id, p_actor);
+  end if;
+
+  if p_changes ? 'description' and coalesce(trim(p_changes->>'description'), '') <> ''
+     and p_changes->>'description' is distinct from v_old.description then
+    v_new.description := left(trim(p_changes->>'description'), 1000);
+    perform public.demand_event(p_id, 'edited', 'descrição', null, p_message_id, p_actor);
+  end if;
+
+  if p_changes ? 'type' and nullif(trim(p_changes->>'type'), '') is distinct from v_old.type then
+    v_new.type := nullif(trim(p_changes->>'type'), '');
+    perform public.demand_event(p_id, 'edited', v_old.type, v_new.type, p_message_id, p_actor);
+  end if;
+
+  if p_changes ? 'confirmed' then
+    if (p_changes->>'confirmed')::boolean and v_old.confirmed_at is null then
+      v_new.confirmed_at := now();
+      v_new.confirmation_message_id := p_message_id;
+      perform public.demand_event(p_id, 'confirmed', null, null, p_message_id, p_actor);
+    elsif not (p_changes->>'confirmed')::boolean and v_old.confirmed_at is not null then
+      v_new.confirmed_at := null;
+      v_new.confirmation_message_id := null;
+      perform public.demand_event(p_id, 'unconfirmed', null, null, p_message_id, p_actor);
+    end if;
+  end if;
+
+  update public.demands set
+    status = v_new.status, assignee_id = v_new.assignee_id, promised_at = v_new.promised_at,
+    description = v_new.description, type = v_new.type, delivered_at = v_new.delivered_at,
+    confirmed_at = v_new.confirmed_at, confirmation_message_id = v_new.confirmation_message_id,
+    reopened_count = v_new.reopened_count, updated_at = now()
+  where id = p_id and company_id = v_old.company_id
+  returning * into v_new;
+
+  if p_message_id is not null then
+    update public.messages set demand_id = p_id where id = p_message_id and demand_id is null
+      and group_id in (select g.id from public.groups g where g.company_id = v_old.company_id);
+  end if;
+  return v_new;
+end;
+$$;
+create or replace function public.register_demand_followup(
+  p_id uuid, p_message_id uuid default null, p_actor text default null
+)
+returns public.demands
+language plpgsql security definer set search_path = public
+as $$
+declare v_d public.demands%rowtype;
+begin
+  if not public.can_manage_demands() then
+    raise exception 'not authorized' using errcode = '42501';
+  end if;
+  update public.demands set followups_count = followups_count + 1, updated_at = now()
+  where id = p_id and public.same_company_or_service(company_id) returning * into v_d;
+  if not found then raise exception 'Demanda não encontrada'; end if;
+  perform public.demand_event(p_id, 'followup', null, v_d.followups_count::text, p_message_id, p_actor);
+  if p_message_id is not null then
+    update public.messages set demand_id = p_id where id = p_message_id and demand_id is null
+      and group_id in (select g.id from public.groups g where g.company_id = v_d.company_id);
+  end if;
+  return v_d;
+end;
+$$;
+create or replace function public.retry_group_message(p_id uuid)
+returns void
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if not public.can_reply() then
+    raise exception 'not authorized' using errcode = '42501';
+  end if;
+  update public.outgoing_messages
+  set status = 'pending', error = null, created_at = now()
+  where id = p_id and status = 'failed' and public.same_company_or_service(company_id);
+end;
+$$;
+grant execute on function public.update_demand(uuid, jsonb, uuid, text) to authenticated, service_role;
+grant execute on function public.register_demand_followup(uuid, uuid, text) to authenticated, service_role;
+grant execute on function public.retry_group_message(uuid) to authenticated;
+
+notify pgrst, 'reload schema';
+$mig0228$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -29810,6 +29980,7 @@ from (values
   (216, 'Entradas e saídas no grupo, na conversa (0225)', to_regclass('public.group_events') is not null),
   (217, 'Análise de documentos, por regras ou IA (0226)', exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'app_settings' and column_name = 'document_ai_mode')),
   (218, 'Excluir conexão: cascata passa pela trava dos grupos (0227)', (select prosrc like '%exclusão em cascata (0227)%' from pg_proc where proname = 'guard_group_write' and pronamespace = 'public'::regnamespace)),
-  (219, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (219, 'Isolamento por empresa: correções da auditoria (0228)', to_regprocedure('public.worker_status_view()') is not null),
+  (220, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
