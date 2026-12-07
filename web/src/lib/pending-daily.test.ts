@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
-const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test', '0219_pending_daily_dedupe']
+const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test', '0219_pending_daily_dedupe', '0220_pending_daily_groups_times']
   .map((f) => readFileSync(new URL(`../../../supabase/migrations/${f}.sql`, import.meta.url), 'utf8'))
   .join('\n');
 const CO = '00000000-0000-0000-0000-0000000000c1';
@@ -15,7 +15,7 @@ const G1 = '00000000-0000-0000-0000-0000000000b1';
 const G2 = '00000000-0000-0000-0000-0000000000b2';
 const G3 = '00000000-0000-0000-0000-0000000000b3';
 
-async function setup(opts: { enabled?: boolean; time?: string; template?: string | null; phones?: string[]; team?: boolean } = {}) {
+async function setup(opts: { enabled?: boolean; time?: string; template?: string | null; phones?: string[]; team?: boolean; groupIds?: string[]; times?: string[] } = {}) {
   const db = new PGlite();
   await db.exec(`
     create role authenticated; create role anon; create role service_role;
@@ -45,9 +45,10 @@ async function setup(opts: { enabled?: boolean; time?: string; template?: string
   // horário do envio = agora (no fuso da empresa), salvo se o teste pedir outro
   await db.query(
     `insert into public.app_settings (company_id, timezone, pending_daily_whats, pending_daily_whats_time, pending_daily_whats_template,
-                                      pending_daily_whats_phones, pending_daily_whats_team)
-     values ($1, 'UTC', $2, coalesce($3, to_char((now() at time zone 'UTC') - interval '1 minute', 'HH24:MI')), $4, $5, $6)`,
-    [CO, opts.enabled ?? true, opts.time ?? null, opts.template ?? null, opts.phones ?? [], opts.team ?? true],
+                                      pending_daily_whats_phones, pending_daily_whats_team, pending_daily_whats_group_ids, pending_daily_whats_times)
+     values ($1, 'UTC', $2, coalesce($3, to_char((now() at time zone 'UTC') - interval '1 minute', 'HH24:MI')), $4, $5, $6, $7,
+             coalesce($8::text[], array[coalesce($3, to_char((now() at time zone 'UTC') - interval '1 minute', 'HH24:MI'))]))`,
+    [CO, opts.enabled ?? true, opts.time ?? null, opts.template ?? null, opts.phones ?? [], opts.team ?? true, opts.groupIds ?? [], opts.times ?? null],
   );
   await db.query(`insert into public.profiles values ($1, $4), ($2, $4), ($3, $4)`, [ADMIN, MEMBER, NOPHONE, CO]);
   await db.query(
@@ -193,4 +194,60 @@ test('o mesmo grupo em dois números (mesmo jid) aparece uma vez, com a maior es
   assert.equal((admin.body.match(/Cliente A/g) ?? []).length, 1);
   assert.match(admin.body, /há 5h 20min/); // a cópia mais antiga vale
   assert.match(admin.body, /2 grupo\(s\)/); // Cliente A (uma vez) + Cliente B
+});
+
+test('horários: cada um vale até 2 horas depois ou até o próximo, o que vier antes', async () => {
+  const db = await setup();
+  const slot = async (local: string) =>
+    (await db.query<{ s: string | null }>("select public.pending_daily_slot(array['09:00','10:00','18:00'], $1::timestamp) as s", [local])).rows[0].s;
+  assert.equal(await slot('2026-01-05 08:59'), null);
+  assert.equal(await slot('2026-01-05 09:30'), '09:00');
+  assert.equal(await slot('2026-01-05 10:00'), '10:00'); // o 09:00 acaba quando o 10:00 começa
+  assert.equal(await slot('2026-01-05 11:59'), '10:00');
+  assert.equal(await slot('2026-01-05 12:00'), null);
+  assert.equal(await slot('2026-01-05 19:59'), '18:00');
+  assert.equal(await slot('2026-01-05 20:00'), null);
+});
+
+test('vários horários: o horário em vigor envia; o outro, longe, não', async () => {
+  const hour = new Date().getUTCHours();
+  const far = `${String((hour + 5) % 24).padStart(2, '0')}:00`;
+  const near = new Date(Date.now() - 60_000).toISOString().slice(11, 16); // 1 min atrás (UTC)
+  const db = await setup({ times: [far, near] });
+  assert.equal(await run(db), 2);
+  assert.equal(await run(db), 0);
+  // outro horário do mesmo dia é outro resumo: simula dizendo que agora vale o outro
+  await db.query('update public.app_settings set pending_daily_whats_times = $1', [[far]]);
+  assert.equal(await run(db), 0);
+});
+
+test('grupos escolhidos recebem o resumo com todos os grupos pendentes', async () => {
+  const db = await setup({ groupIds: [G3], team: false });
+  assert.equal(await run(db), 1);
+  const row = (await db.query<{ group_id: string; phone: string | null; body: string; link_path: string }>(
+    'select group_id, phone, body, link_path from public.team_whatsapp_queue',
+  )).rows[0];
+  assert.equal(row.group_id, G3);
+  assert.equal(row.phone, null);
+  assert.match(row.body, /Cliente A/);
+  assert.match(row.body, /Cliente B/);
+  assert.equal(row.link_path, '/pending');
+  assert.equal(await run(db), 0); // um por grupo por horário
+});
+
+test('grupo removido ou de outra empresa não recebe', async () => {
+  const db = await setup({ groupIds: [G3, '00000000-0000-0000-0000-0000000000b9'], team: false });
+  await db.query("update public.groups set removed_at = now() where id = $1", [G3]);
+  await db.query("insert into public.groups (id, company_id, name) values ('00000000-0000-0000-0000-0000000000b9', '00000000-0000-0000-0000-0000000000c2', 'Outra empresa')");
+  assert.equal(await run(db), 0);
+});
+
+test('testar agora também vai para os grupos escolhidos', async () => {
+  const db = await setup({ groupIds: [G3], team: false });
+  await asUser(db, ADMIN);
+  const r = (await db.query<{ r: { queued: number } }>('select public.send_pending_daily_test() as r')).rows[0].r;
+  assert.equal(r.queued, 2); // quem clicou + o grupo
+  const grp = (await db.query<{ body: string }>('select body from public.team_whatsapp_queue where group_id is not null')).rows;
+  assert.equal(grp.length, 1);
+  assert.match(grp[0].body, /^🧪 \*Teste\*\n/);
 });

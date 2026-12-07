@@ -1,6 +1,6 @@
 'use client';
 
-import { MessageSquareText, Save, Send } from 'lucide-react';
+import { MessageSquareText, Plus, Save, Send, X } from 'lucide-react';
 import { useState, useTransition } from 'react';
 import { toast } from 'sonner';
 import { Button, Card, CardHeader, Textarea, Toggle } from '@/components/ui';
@@ -89,7 +89,9 @@ export function DemandNotice({
   kind = 'created',
   enabled,
   template,
-  time,
+  times,
+  groups,
+  groupIds,
   phones,
   team,
   disabled,
@@ -97,8 +99,11 @@ export function DemandNotice({
   kind?: keyof typeof KINDS;
   enabled: boolean;
   template: string | null;
-  /** horário do envio, "HH:MM" (só no resumo diário) */
-  time?: string;
+  /** horários do envio, "HH:MM" (só no resumo diário) */
+  times?: string[];
+  /** grupos do WhatsApp que podem receber o resumo e os escolhidos (só no resumo diário) */
+  groups?: { id: string; name: string }[];
+  groupIds?: string[];
   /** números que recebem o resumo (um por linha) e se a equipe também recebe (só no resumo diário) */
   phones?: string;
   team?: boolean;
@@ -108,7 +113,9 @@ export function DemandNotice({
   const DEFAULT = k.template as string;
   const [on, setOn] = useState(enabled);
   const [text, setText] = useState(template || DEFAULT);
-  const [sendTime, setSendTime] = useState((time ?? '18:00').slice(0, 5));
+  const [sendTimes, setSendTimes] = useState<string[]>(times?.length ? times : ['18:00']);
+  const [selGroups, setSelGroups] = useState<string[]>(groupIds ?? []);
+  const [groupFilter, setGroupFilter] = useState('');
   const [phoneList, setPhoneList] = useState(phones ?? '');
   const [toTeam, setToTeam] = useState(team ?? true);
   const [pending, start] = useTransition();
@@ -152,17 +159,35 @@ export function DemandNotice({
           </div>
         </div>
         {kind === 'pending_daily' && (
-          <label className="flex items-center gap-2 text-sm md:col-span-2">
-            <span className="text-ink-2">Enviar todo dia às</span>
-            <input
-              type="time"
-              value={sendTime}
-              onChange={(e) => setSendTime(e.target.value)}
-              disabled={disabled || !on}
-              className="h-9 rounded-xl border border-line bg-surface px-2 text-sm"
-            />
-            <span className="text-xs text-muted">(horário da empresa)</span>
-          </label>
+          <div className="md:col-span-2">
+            <p className="mb-1.5 text-sm text-ink-2">
+              Enviar todo dia às <span className="text-xs text-muted">(horário da empresa; até 6 horários)</span>
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {sendTimes.map((tm, i) => (
+                <span key={i} className="inline-flex items-center gap-1">
+                  <input
+                    type="time"
+                    value={tm}
+                    onChange={(e) => setSendTimes(sendTimes.map((x, k) => (k === i ? e.target.value : x)))}
+                    disabled={disabled || !on}
+                    aria-label={`Horário ${i + 1}`}
+                    className="h-9 rounded-xl border border-line bg-surface px-2 text-sm"
+                  />
+                  {sendTimes.length > 1 && !disabled && (
+                    <Button size="sm" variant="ghost" disabled={!on} aria-label={`Remover o horário ${tm}`} onClick={() => setSendTimes(sendTimes.filter((_, k) => k !== i))}>
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                </span>
+              ))}
+              {sendTimes.length < 6 && !disabled && (
+                <Button size="sm" variant="secondary" disabled={!on} onClick={() => setSendTimes([...sendTimes, '12:00'])}>
+                  <Plus className="h-3.5 w-3.5" /> Horário
+                </Button>
+              )}
+            </div>
+          </div>
         )}
         {kind === 'pending_daily' && (
           <div className="space-y-2 md:col-span-2">
@@ -185,6 +210,39 @@ export function DemandNotice({
               />
               <p className="mt-1 text-[9px] text-muted">Um número por linha (ou separados por vírgula), com DDD. Pode ser mais de um.</p>
             </div>
+            <div>
+              <p className="text-sm text-ink-2">Enviar também para estes grupos do WhatsApp (todos os grupos pendentes)</p>
+              <p className="text-[9px] text-muted">
+                Use grupos internos da equipe: o resumo lista os nomes dos grupos de clientes. Sai pelo número conectado que está no grupo.
+              </p>
+              {(groups ?? []).length > 12 && (
+                <input
+                  value={groupFilter}
+                  onChange={(e) => setGroupFilter(e.target.value)}
+                  placeholder="Buscar grupo"
+                  aria-label="Buscar grupo"
+                  disabled={disabled || !on}
+                  className="mt-1 h-8 w-full rounded-xl border border-line bg-surface px-2 text-xs"
+                />
+              )}
+              <div className="mt-1 max-h-48 overflow-y-auto rounded-xl border border-line p-2">
+                {(groups ?? [])
+                  .filter((g) => selGroups.includes(g.id) || g.name.toLowerCase().includes(groupFilter.trim().toLowerCase()))
+                  .map((g) => (
+                    <label key={g.id} className="flex items-center gap-2 py-0.5 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={selGroups.includes(g.id)}
+                        disabled={disabled || !on}
+                        onChange={(e) => setSelGroups(e.target.checked ? [...selGroups, g.id] : selGroups.filter((x) => x !== g.id))}
+                      />
+                      <span className="truncate">{g.name}</span>
+                    </label>
+                  ))}
+                {(groups ?? []).length === 0 && <p className="text-xs text-muted">Nenhum grupo.</p>}
+              </div>
+              {selGroups.length > 0 && <p className="mt-1 text-[9px] text-muted">{selGroups.length} grupo(s) escolhido(s)</p>}
+            </div>
           </div>
         )}
         {!disabled && (
@@ -194,7 +252,7 @@ export function DemandNotice({
               disabled={pending}
               onClick={() =>
                 start(async () => {
-                  const res = await saveDemandNotice({ kind, enabled: on, template: text === DEFAULT ? '' : text, time: sendTime, phones: phoneList, team: toTeam });
+                  const res = await saveDemandNotice({ kind, enabled: on, template: text === DEFAULT ? '' : text, times: sendTimes, phones: phoneList, team: toTeam, groupIds: selGroups });
                   if (res.ok) toast.success(on ? 'Aviso salvo' : 'Aviso desligado');
                   else toast.error(res.error);
                 })
@@ -207,7 +265,7 @@ export function DemandNotice({
                 size="sm"
                 variant="secondary"
                 disabled={pending}
-                title="Manda agora para você e para os números salvos (a equipe não recebe o teste). Salve antes para usar as mudanças."
+                title="Manda agora para você, para os números e para os grupos salvos (a equipe não recebe o teste). Salve antes para usar as mudanças."
                 onClick={() =>
                   start(async () => {
                     const res = await testPendingDaily();

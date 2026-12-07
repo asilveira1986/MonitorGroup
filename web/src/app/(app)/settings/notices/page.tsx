@@ -1,6 +1,7 @@
 import { AdminNotice } from '@/components/admin-notice';
 import { appSettings } from '@/lib/app-settings';
 import { requireProfile } from '@/lib/auth';
+import { createClient } from '@/lib/supabase/server';
 import { DemandNotice } from '../demand-notice';
 
 type Row = Record<string, boolean | string | null>;
@@ -13,7 +14,12 @@ type Row = Record<string, boolean | string | null>;
 export default async function NoticesPage() {
   const profile = await requireProfile();
   const isAdmin = profile.role === 'admin' || profile.platform_admin;
-  const { data } = await appSettings();
+  const [{ data }, { data: groupRows }] = await Promise.all([
+    appSettings(),
+    // destinos possíveis do resumo diário de pendências (0220): qualquer grupo em que o número ainda está
+    (await createClient()).from('groups').select('id, name').is('removed_at', null).order('name'),
+  ]);
+  const allGroups = (groupRows ?? []) as { id: string; name: string }[];
   const s = (data ?? {}) as Row;
   const heading = 'px-1 pt-2 text-sm font-semibold text-ink';
   return (
@@ -34,7 +40,9 @@ export default async function NoticesPage() {
         kind="pending_daily"
         enabled={Boolean(s.pending_daily_whats)}
         template={(s.pending_daily_whats_template as string) ?? null}
-        time={(s.pending_daily_whats_time as string) ?? '18:00'}
+        times={((s.pending_daily_whats_times as unknown as string[] | null) ?? [(s.pending_daily_whats_time as string) ?? '18:00']).map((x) => x.slice(0, 5))}
+        groups={allGroups}
+        groupIds={(s.pending_daily_whats_group_ids as unknown as string[] | null) ?? []}
         phones={((s.pending_daily_whats_phones as unknown as string[] | null) ?? []).join('\n')}
         team={(s.pending_daily_whats_team as boolean | null) ?? true}
         disabled={!isAdmin}

@@ -272,6 +272,7 @@ from (values
   (208, 'Resumo diário para números escolhidos (0217)', to_regprocedure('public.normalize_whats_phone(text)') is not null),
   (209, 'Testar o resumo diário agora (0218)', to_regprocedure('public.send_pending_daily_test()') is not null),
   (210, 'Resumo diário: sem quantidade e sem grupo repetido (0219)', (select prosrc like '%distinct on (coalesce(g.jid%' from pg_proc where proname = 'pending_daily_body' and pronamespace = 'public'::regnamespace)),
-  (211, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (211, 'Resumo diário: vários horários e grupos de destino (0220)', to_regprocedure('public.pending_daily_slot(text[],timestamp)') is not null),
+  (212, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

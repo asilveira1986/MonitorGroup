@@ -120,19 +120,25 @@ const NOTICE_COLUMNS = {
   pending_daily: ['pending_daily_whats', 'pending_daily_whats_template'],
 } as const;
 
-export async function saveDemandNotice(values: { kind?: keyof typeof NOTICE_COLUMNS; enabled: boolean; template: string; time?: string; phones?: string; team?: boolean }): Promise<Result> {
+export async function saveDemandNotice(values: { kind?: keyof typeof NOTICE_COLUMNS; enabled: boolean; template: string; times?: string[]; phones?: string; team?: boolean; groupIds?: string[] }): Promise<Result> {
   const admin = await requireAdmin();
   const supabase = await createClient();
   const [on, text] = NOTICE_COLUMNS[values.kind ?? 'created'];
-  // horário do resumo diário de pendências (0216), "HH:MM"
+  // resumo diário de pendências: horários "HH:MM" (0220, até 6), números (0217) e grupos de destino (0220)
   const extra: Record<string, string | boolean | string[]> = {};
   if (values.kind === 'pending_daily') {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(values.time ?? '')) return { ok: false, error: 'Informe o horário do envio (ex.: 18:00).' };
-    extra.pending_daily_whats_time = values.time as string;
+    const times = [...new Set(values.times ?? [])].sort();
+    if (times.length < 1 || times.length > 6 || !times.every((x) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x)))
+      return { ok: false, error: 'Informe de 1 a 6 horários do envio (ex.: 12:00 e 18:00).' };
+    extra.pending_daily_whats_times = times;
+    extra.pending_daily_whats_time = times[0];
     const phones = parsePhones(values.phones ?? '');
     if (!phones.ok) return { ok: false, error: `Número inválido: ${phones.bad}. Use DDD + número, ex.: (11) 91234-5678.` };
     extra.pending_daily_whats_phones = phones.list;
     extra.pending_daily_whats_team = values.team ?? true;
+    const groupIds = [...new Set(values.groupIds ?? [])];
+    if (!groupIds.every((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))) return { ok: false, error: 'Grupo inválido.' };
+    extra.pending_daily_whats_group_ids = groupIds;
   }
   const { error } = await supabase
     .from('app_settings')
@@ -153,7 +159,7 @@ export async function testPendingDaily(): Promise<{ ok: true; message: string } 
   if (error) return { ok: false, error: friendlyDbError(error.message) };
   const r = (data ?? {}) as { queued?: number; groups?: number };
   if (!r.groups) return { ok: true, message: 'Nenhum grupo pendente agora: não há o que enviar.' };
-  if (!r.queued) return { ok: false, error: 'Ninguém para receber: cadastre seu telefone em Meu perfil ou digite um número e salve.' };
+  if (!r.queued) return { ok: false, error: 'Ninguém para receber: cadastre seu telefone em Meu perfil ou digite um número, escolha um grupo e salve.' };
   return { ok: true, message: `Teste na fila: ${r.queued} mensagem(ns) saem em instantes pelo WhatsApp.` };
 }
 
