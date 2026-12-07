@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
-const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test', '0219_pending_daily_dedupe', '0220_pending_daily_groups_times']
+const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test', '0219_pending_daily_dedupe', '0220_pending_daily_groups_times', '0221_pending_daily_instance_internal']
   .map((f) => readFileSync(new URL(`../../../supabase/migrations/${f}.sql`, import.meta.url), 'utf8'))
   .join('\n');
 const CO = '00000000-0000-0000-0000-0000000000c1';
@@ -14,8 +14,10 @@ const NOPHONE = '00000000-0000-0000-0000-0000000000a3';
 const G1 = '00000000-0000-0000-0000-0000000000b1';
 const G2 = '00000000-0000-0000-0000-0000000000b2';
 const G3 = '00000000-0000-0000-0000-0000000000b3';
+const I1 = '00000000-0000-0000-0000-0000000000d1';
+const I2 = '00000000-0000-0000-0000-0000000000d2';
 
-async function setup(opts: { enabled?: boolean; time?: string; template?: string | null; phones?: string[]; team?: boolean; groupIds?: string[]; times?: string[] } = {}) {
+async function setup(opts: { enabled?: boolean; time?: string; template?: string | null; phones?: string[]; team?: boolean; groupIds?: string[]; times?: string[]; instanceId?: string | null } = {}) {
   const db = new PGlite();
   await db.exec(`
     create role authenticated; create role anon; create role service_role;
@@ -26,8 +28,11 @@ async function setup(opts: { enabled?: boolean; time?: string; template?: string
     create table public.app_settings (company_id uuid primary key, timezone text, default_sla_minutes int default 60);
     create table public.profiles (id uuid primary key, company_id uuid, active boolean default true);
     create table public.groups (
-      id uuid primary key, company_id uuid, jid text, name text, monitored boolean default true, removed_at timestamptz,
+      id uuid primary key, company_id uuid, jid text, instance_id uuid, name text, monitored boolean default true, removed_at timestamptz,
       pending_since timestamptz, pending_count int default 0, sla_minutes int);
+    create table public.whatsapp_instances (id uuid primary key, company_id uuid, name text, phone text, status text);
+    create table public.team_members (id serial primary key, company_id uuid, active boolean default true, jid text, phone text);
+    create table public.group_participants (group_id uuid, left_at timestamptz, jid text, lid text, phone text);
     create table public.team_whatsapp_queue (
       id serial primary key, company_id uuid, user_id uuid, phone text, body text, link_path text, dedupe_key text unique);
     -- o administrador vê todos os grupos; o membro só o G1 (como visible_group_ids)
@@ -42,14 +47,19 @@ async function setup(opts: { enabled?: boolean; time?: string; template?: string
       insert into public.team_whatsapp_queue (company_id, user_id, phone, body, link_path, dedupe_key) values (c, u, '5511999990000', b, l, d) on conflict do nothing $$;
   `);
   await db.exec(MIGRATION);
+  await db.query(
+    `insert into public.whatsapp_instances values ($1, $3, 'Principal', '5511900000001', 'connected'), ($2, $3, 'Segundo', '5511900000002', 'connected')`,
+    [I1, I2, CO],
+  );
   // horário do envio = agora (no fuso da empresa), salvo se o teste pedir outro
   await db.query(
     `insert into public.app_settings (company_id, timezone, pending_daily_whats, pending_daily_whats_time, pending_daily_whats_template,
-                                      pending_daily_whats_phones, pending_daily_whats_team, pending_daily_whats_group_ids, pending_daily_whats_times)
-     values ($1, 'UTC', $2, coalesce($3, to_char((now() at time zone 'UTC') - interval '1 minute', 'HH24:MI')), $4, $5, $6, $7,
+                                      pending_daily_whats_phones, pending_daily_whats_team, pending_daily_whats_group_ids, pending_daily_whats_instance_id, pending_daily_whats_times)
+     values ($1, 'UTC', $2, coalesce($3, to_char((now() at time zone 'UTC') - interval '1 minute', 'HH24:MI')), $4, $5, $6, $7, $9,
              coalesce($8::text[], array[coalesce($3, to_char((now() at time zone 'UTC') - interval '1 minute', 'HH24:MI'))]))`,
-    [CO, opts.enabled ?? true, opts.time ?? null, opts.template ?? null, opts.phones ?? [], opts.team ?? true, opts.groupIds ?? [], opts.times ?? null],
+    [CO, opts.enabled ?? true, opts.time ?? null, opts.template ?? null, opts.phones ?? [], opts.team ?? true, opts.groupIds ?? [], opts.times ?? null, opts.instanceId ?? null],
   );
+  await db.query(`insert into public.team_members (company_id, jid, phone) values ($1, 'ana@s.whatsapp.net', '(55) 11 99999-0001')`, [CO]);
   await db.query(`insert into public.profiles values ($1, $4), ($2, $4), ($3, $4)`, [ADMIN, MEMBER, NOPHONE, CO]);
   await db.query(
     `insert into public.groups (id, company_id, name, pending_since, pending_count, sla_minutes) values
@@ -57,6 +67,15 @@ async function setup(opts: { enabled?: boolean; time?: string; template?: string
        ($2, $4, 'Cliente B', now() - interval '30 minutes', 1, 60),
        ($3, $4, 'Sem pendência', null, 0, 60)`,
     [G1, G2, G3, CO],
+  );
+  await db.query('update public.groups set instance_id = $1', [I1]);
+  // G1 e G2 têm cliente; G3 só a equipe (a Ana, por telefone formatado diferente, e o número conectado)
+  await db.query(
+    `insert into public.group_participants (group_id, jid, phone) values
+       ($1, 'c1@s.whatsapp.net', '5511977770001'), ($1, 'ana@s.whatsapp.net', '5511999990001'),
+       ($2, 'c2@s.whatsapp.net', '5511977770002'),
+       ($3, 'ana@s.whatsapp.net', '5511999990001'), ($3, 'x@s.whatsapp.net', '5511900000001')`,
+    [G1, G2, G3],
   );
   return db;
 }
@@ -250,4 +269,54 @@ test('testar agora também vai para os grupos escolhidos', async () => {
   const grp = (await db.query<{ body: string }>('select body from public.team_whatsapp_queue where group_id is not null')).rows;
   assert.equal(grp.length, 1);
   assert.match(grp[0].body, /^🧪 \*Teste\*\n/);
+});
+
+test('grupo interno: só participantes da equipe ou números conectados; cliente, sem participantes e quem saiu', async () => {
+  const db = await setup();
+  const internal = async () => (await db.query<{ id: string }>('select public.internal_group_ids($1) as id', [CO])).rows.map((r) => r.id);
+  assert.deepEqual(await internal(), [G3]); // G1 e G2 têm cliente
+  await db.query("update public.group_participants set left_at = now() where jid = 'c2@s.whatsapp.net'");
+  assert.deepEqual(await internal(), [G3]); // o G2 ficou sem ninguém: não dá para saber, não entra
+  await db.query("insert into public.group_participants (group_id, jid, phone) values ($1, 'ana@s.whatsapp.net', '5511999990001')", [G2]);
+  assert.deepEqual((await internal()).sort(), [G2, G3].sort()); // o cliente que saiu não conta
+  await db.query("insert into public.group_participants (group_id, jid, phone) values ($1, 'cliente@s.whatsapp.net', '5511955550000')", [G3]);
+  assert.deepEqual(await internal(), [G2]); // entrou um cliente no G3
+  await db.query("delete from public.group_participants where group_id = $1", [G2]);
+  assert.deepEqual(await internal(), []); // sem participantes não dá para saber
+});
+
+test('as opções da tela: só administrador, só grupos internos', async () => {
+  const db = await setup();
+  await asUser(db, MEMBER);
+  await assert.rejects(db.query('select * from public.pending_daily_group_options()'), /Só administradores/);
+  await asUser(db, ADMIN);
+  const rows = (await db.query<{ id: string; name: string; instance_id: string }>('select * from public.pending_daily_group_options()')).rows;
+  assert.deepEqual(rows.map((r) => r.id), [G3]);
+  assert.equal(rows[0].instance_id, I1);
+});
+
+test('um grupo que passou a ter cliente deixa de receber o resumo, mesmo escolhido', async () => {
+  const db = await setup({ groupIds: [G3], team: false });
+  await db.query("insert into public.group_participants (group_id, jid, phone) values ($1, 'cliente@s.whatsapp.net', '5511955550000')", [G3]);
+  assert.equal(await run(db), 0);
+});
+
+test('número de envio: a equipe e os números saem por ele; os grupos são os dele', async () => {
+  const db = await setup({ instanceId: I1, phones: ['11912345678'], groupIds: [G3] });
+  assert.equal(await run(db), 4); // 2 pessoas + 1 número + 1 grupo
+  const rows = (await db.query<{ user_id: string | null; phone: string | null; group_id: string | null; instance_id: string | null }>(
+    'select user_id, phone, group_id, instance_id from public.team_whatsapp_queue order by user_id nulls last, phone nulls last',
+  )).rows;
+  for (const r of rows.filter((r) => r.group_id === null)) assert.equal(r.instance_id, I1);
+  assert.equal(rows.filter((r) => r.group_id === G3).length, 1);
+  // outro número escolhido: o G3 é do I1, então não entra
+  const other = await setup({ instanceId: I2, groupIds: [G3], team: false });
+  assert.equal(await run(other), 0);
+});
+
+test('sem número escolhido, instance_id fica vazio (o primeiro conectado)', async () => {
+  const db = await setup({ phones: ['11912345678'] });
+  await run(db);
+  const rows = (await db.query<{ instance_id: string | null }>('select instance_id from public.team_whatsapp_queue')).rows;
+  assert.ok(rows.length > 0 && rows.every((r) => r.instance_id === null));
 });

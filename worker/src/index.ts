@@ -148,7 +148,7 @@ async function main() {
   await heartbeat(manager);
   setInterval(() => void heartbeat(manager).catch(() => {}), HEARTBEAT_MS);
 
-  setWhatsAppSender((companyId, phone, text) => manager.sendText(companyId, phone, text));
+  setWhatsAppSender((companyId, phone, text, instanceId) => manager.sendText(companyId, phone, text, instanceId));
   setGroupSender((companyId, groupId, text) => manager.sendToGroup(companyId, groupId, text));
   // notificações push nos aparelhos (0098): não dependem da conexão do WhatsApp
   void startPush();

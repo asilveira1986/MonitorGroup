@@ -10,8 +10,8 @@ import { sendWhatsApp, sendWhatsAppToGroup } from './notify.js';
 const SEND_EVERY_MS = 10_000;
 const REMINDERS_EVERY_MS = 60_000;
 
-/** phone ou group_id: o aviso vai para um número ou, no resumo diário de pendências (0220), para um grupo */
-type Row = { id: string; company_id: string; phone: string | null; group_id: string | null; body: string; link_path: string | null };
+/** phone ou group_id: o aviso vai para um número ou, no resumo diário de pendências (0220), para um grupo; instance_id é o número de envio escolhido (0221) */
+type Row = { id: string; company_id: string; phone: string | null; group_id: string | null; instance_id: string | null; body: string; link_path: string | null };
 
 /** {link} vira o endereço da tela no painel (com APP_URL); sem APP_URL, some do texto. */
 export function withLink(body: string, linkPath: string | null, appUrl: string): string {
@@ -35,7 +35,7 @@ async function sendPending() {
       try {
         const text = withLink(row.body, row.link_path, env.appUrl);
         if (row.group_id) await sendWhatsAppToGroup(row.company_id, row.group_id, text);
-        else if (row.phone) await sendWhatsApp(row.company_id, row.phone, text);
+        else if (row.phone) await sendWhatsApp(row.company_id, row.phone, text, row.instance_id);
         else throw new Error('aviso sem número nem grupo');
         await db.from('team_whatsapp_queue').update({ status: 'sent', sent_at: new Date().toISOString(), error: null }).eq('id', row.id);
       } catch (err) {

@@ -92,6 +92,8 @@ export function DemandNotice({
   times,
   groups,
   groupIds,
+  instances,
+  instanceId,
   phones,
   team,
   disabled,
@@ -102,8 +104,11 @@ export function DemandNotice({
   /** horários do envio, "HH:MM" (só no resumo diário) */
   times?: string[];
   /** grupos do WhatsApp que podem receber o resumo e os escolhidos (só no resumo diário) */
-  groups?: { id: string; name: string }[];
+  groups?: { id: string; name: string; instance_id: string | null }[];
   groupIds?: string[];
+  /** números conectados e o escolhido para enviar o resumo (nulo = o primeiro conectado) */
+  instances?: { id: string; name: string; phone: string | null; status: string }[];
+  instanceId?: string | null;
   /** números que recebem o resumo (um por linha) e se a equipe também recebe (só no resumo diário) */
   phones?: string;
   team?: boolean;
@@ -116,6 +121,8 @@ export function DemandNotice({
   const [sendTimes, setSendTimes] = useState<string[]>(times?.length ? times : ['18:00']);
   const [selGroups, setSelGroups] = useState<string[]>(groupIds ?? []);
   const [groupFilter, setGroupFilter] = useState('');
+  const [selInstance, setSelInstance] = useState<string>(instanceId ?? '');
+  const eligible = (groups ?? []).filter((g) => !selInstance || g.instance_id === selInstance);
   const [phoneList, setPhoneList] = useState(phones ?? '');
   const [toTeam, setToTeam] = useState(team ?? true);
   const [pending, start] = useTransition();
@@ -211,11 +218,34 @@ export function DemandNotice({
               <p className="mt-1 text-[9px] text-muted">Um número por linha (ou separados por vírgula), com DDD. Pode ser mais de um.</p>
             </div>
             <div>
+              <label className="text-sm text-ink-2" htmlFor="pending-daily-instance">
+                Enviar pelo número
+              </label>
+              <select
+                id="pending-daily-instance"
+                value={selInstance}
+                onChange={(e) => setSelInstance(e.target.value)}
+                disabled={disabled || !on}
+                className="mt-1 block h-9 w-full max-w-md rounded-xl border border-line bg-surface px-2 text-sm"
+              >
+                <option value="">Automático (o primeiro número conectado)</option>
+                {(instances ?? []).map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.name}
+                    {i.phone ? ` (${i.phone})` : ''} · {i.status === 'connected' ? 'conectado' : 'desconectado'}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-[9px] text-muted">
+                Vale para a equipe e para os números digitados. Se o número escolhido estiver desconectado, o resumo não é enviado. Os grupos abaixo são os desse número.
+              </p>
+            </div>
+            <div>
               <p className="text-sm text-ink-2">Enviar também para estes grupos do WhatsApp (todos os grupos pendentes)</p>
               <p className="text-[9px] text-muted">
-                Use grupos internos da equipe: o resumo lista os nomes dos grupos de clientes. Sai pelo número conectado que está no grupo.
+                Só aparecem grupos internos: todos os participantes são da equipe (cadastrados em Pessoas, com telefone) ou números conectados, nenhum cliente. O resumo lista nomes de grupos de clientes, por isso não vai para grupos com cliente.
               </p>
-              {(groups ?? []).length > 12 && (
+              {eligible.length > 12 && (
                 <input
                   value={groupFilter}
                   onChange={(e) => setGroupFilter(e.target.value)}
@@ -226,7 +256,7 @@ export function DemandNotice({
                 />
               )}
               <div className="mt-1 max-h-48 overflow-y-auto rounded-xl border border-line p-2">
-                {(groups ?? [])
+                {eligible
                   .filter((g) => selGroups.includes(g.id) || g.name.toLowerCase().includes(groupFilter.trim().toLowerCase()))
                   .map((g) => (
                     <label key={g.id} className="flex items-center gap-2 py-0.5 text-xs">
@@ -239,7 +269,7 @@ export function DemandNotice({
                       <span className="truncate">{g.name}</span>
                     </label>
                   ))}
-                {(groups ?? []).length === 0 && <p className="text-xs text-muted">Nenhum grupo.</p>}
+                {eligible.length === 0 && <p className="text-xs text-muted">Nenhum grupo interno{selInstance ? ' neste número' : ''}. Confira se os participantes estão cadastrados em Pessoas com o telefone.</p>}
               </div>
               {selGroups.length > 0 && <p className="mt-1 text-[9px] text-muted">{selGroups.length} grupo(s) escolhido(s)</p>}
             </div>
@@ -252,7 +282,7 @@ export function DemandNotice({
               disabled={pending}
               onClick={() =>
                 start(async () => {
-                  const res = await saveDemandNotice({ kind, enabled: on, template: text === DEFAULT ? '' : text, times: sendTimes, phones: phoneList, team: toTeam, groupIds: selGroups });
+                  const res = await saveDemandNotice({ kind, enabled: on, template: text === DEFAULT ? '' : text, times: sendTimes, phones: phoneList, team: toTeam, instanceId: selInstance || null, groupIds: selGroups.filter((id) => eligible.some((g) => g.id === id)) });
                   if (res.ok) toast.success(on ? 'Aviso salvo' : 'Aviso desligado');
                   else toast.error(res.error);
                 })

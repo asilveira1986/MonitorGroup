@@ -120,12 +120,12 @@ const NOTICE_COLUMNS = {
   pending_daily: ['pending_daily_whats', 'pending_daily_whats_template'],
 } as const;
 
-export async function saveDemandNotice(values: { kind?: keyof typeof NOTICE_COLUMNS; enabled: boolean; template: string; times?: string[]; phones?: string; team?: boolean; groupIds?: string[] }): Promise<Result> {
+export async function saveDemandNotice(values: { kind?: keyof typeof NOTICE_COLUMNS; enabled: boolean; template: string; times?: string[]; phones?: string; team?: boolean; groupIds?: string[]; instanceId?: string | null }): Promise<Result> {
   const admin = await requireAdmin();
   const supabase = await createClient();
   const [on, text] = NOTICE_COLUMNS[values.kind ?? 'created'];
   // resumo diário de pendências: horários "HH:MM" (0220, até 6), números (0217) e grupos de destino (0220)
-  const extra: Record<string, string | boolean | string[]> = {};
+  const extra: Record<string, string | boolean | string[] | null> = {};
   if (values.kind === 'pending_daily') {
     const times = [...new Set(values.times ?? [])].sort();
     if (times.length < 1 || times.length > 6 || !times.every((x) => /^([01]\d|2[0-3]):[0-5]\d$/.test(x)))
@@ -136,9 +136,20 @@ export async function saveDemandNotice(values: { kind?: keyof typeof NOTICE_COLU
     if (!phones.ok) return { ok: false, error: `Número inválido: ${phones.bad}. Use DDD + número, ex.: (11) 91234-5678.` };
     extra.pending_daily_whats_phones = phones.list;
     extra.pending_daily_whats_team = values.team ?? true;
-    const groupIds = [...new Set(values.groupIds ?? [])];
-    if (!groupIds.every((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))) return { ok: false, error: 'Grupo inválido.' };
-    extra.pending_daily_whats_group_ids = groupIds;
+    // número de envio (0221): um número conectado da empresa, ou nenhum (o primeiro conectado)
+    let instanceId: string | null = null;
+    if (values.instanceId) {
+      const { data: inst } = await supabase.from('whatsapp_instances').select('id').eq('id', values.instanceId).maybeSingle();
+      if (!inst) return { ok: false, error: 'Número de envio não encontrado.' };
+      instanceId = inst.id as string;
+    }
+    extra.pending_daily_whats_instance_id = instanceId;
+    // grupos de destino: só os internos (0221), e do número escolhido quando há um
+    const { data: options } = await supabase.rpc('pending_daily_group_options');
+    const allowed = new Set(
+      ((options ?? []) as { id: string; instance_id: string | null }[]).filter((g) => !instanceId || g.instance_id === instanceId).map((g) => g.id),
+    );
+    extra.pending_daily_whats_group_ids = [...new Set(values.groupIds ?? [])].filter((id) => allowed.has(id));
   }
   const { error } = await supabase
     .from('app_settings')
