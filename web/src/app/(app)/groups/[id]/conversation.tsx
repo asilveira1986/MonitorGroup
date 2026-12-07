@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertCircle, Check, CheckCheck, Clock, Forward, Headset, Loader2, Lock, MessageCircle, MessageSquareReply, Reply, RotateCcw, Search, UserCheck, UserRound } from 'lucide-react';
+import { AlertCircle, Check, CheckCheck, Clock, Forward, Headset, Loader2, Lock, MessageCircle, MessageSquareReply, Reply, RotateCcw, Search, UserCheck, UserMinus, UserPlus, UserRound } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { toast } from 'sonner';
@@ -10,6 +10,7 @@ import { cn, formatDateTime, formatDuration, formatPhone, formatTime } from '@/l
 import { createClient } from '@/lib/supabase/client';
 import { ChatSearch, type SearchHit } from '@/components/chat-search';
 import type { Message, OutgoingMessage } from '@/lib/types';
+import { bucketEvents, describeGroupEvent, type GroupEvent } from '@/lib/group-events';
 import { mergeQueue } from '@/lib/group-queue';
 import { canResend } from '@/lib/can-resend';
 import { keepNewerMessage } from '@/lib/keep-newer-message';
@@ -224,6 +225,7 @@ const newerFirst = (a: Message, b: Message) =>
 export function Conversation({
   groupId,
   initial,
+  events = [],
   timeZone,
   slaSeconds,
   pendingSince,
@@ -245,6 +247,8 @@ export function Conversation({
   outgoing: OutgoingMessage[];
   demands: { manualEnabled: boolean; groupName: string; members: { id: string; name: string }[]; types: string[] };
   groupId: string;
+  /** entradas e saídas de participantes (mais recentes) */
+  events?: GroupEvent[];
   /** mensagens mais recentes, da mais nova para a mais antiga */
   initial: Message[];
   timeZone?: string;
@@ -252,6 +256,8 @@ export function Conversation({
   pendingSince: string | null;
 }) {
   const [older, setOlder] = useState<Message[]>([]);
+  // entradas/saídas de participantes: as da página e as que chegam em tempo real
+  const [liveEvents, setLiveEvents] = useState<Map<string, GroupEvent>>(new Map());
   // atualizações das mensagens já na tela (ex.: o arquivo da imagem/áudio terminou de ser guardado)
   const [patches, setPatches] = useState<Map<string, Message>>(new Map());
   // mensagens novas chegando em tempo real: aparecem na hora, sem esperar a tela recarregar
@@ -462,6 +468,14 @@ export function Conversation({
       )
       .on(
         'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'group_events', filter: `group_id=eq.${groupId}` },
+        (payload) => {
+          const e = payload.new as GroupEvent;
+          if (e?.id) setLiveEvents((prev) => new Map(prev).set(e.id, e));
+        },
+      )
+      .on(
+        'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'messages', filter: `group_id=eq.${groupId}` },
         (payload) => {
           applyPatch(payload.new as Message);
@@ -589,6 +603,21 @@ export function Conversation({
 
   const dayFormat = useMemo(() => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium', timeZone }), [timeZone]);
   const chronological = useMemo(() => [...messages].reverse(), [messages]);
+  const eventsAt = useMemo(() => {
+    const all = new Map(events.map((e) => [e.id, e]));
+    for (const [id, e] of liveEvents) all.set(id, e);
+    return bucketEvents([...all.values()], chronological.map((m) => m.sent_at), !hasMore);
+  }, [events, liveEvents, chronological, hasMore]);
+  const eventLines = (at: number) =>
+    (eventsAt.get(at) ?? []).map((e) => (
+      <div key={`ev-${e.id}`} className="flex justify-center py-0.5">
+        <span className="inline-flex max-w-[90%] items-center gap-1.5 rounded-full bg-surface-2 px-3 py-1 text-center text-[11px] text-ink-2">
+          {e.type === 'removed' || e.type === 'left' ? <UserMinus className="h-3 w-3 shrink-0" /> : <UserPlus className="h-3 w-3 shrink-0" />}
+          <span>{describeGroupEvent(e)}</span>
+          <span className="text-muted">· {formatDateTime(e.created_at, timeZone)}</span>
+        </span>
+      </div>
+    ));
   // imagens da conversa, na ordem da tela: as setas do teclado passam de uma para outra ao ampliar
   const galleryItems = useMemo(
     () => chronological.filter((m) => m.message_type === 'image' && m.media_path && !m.deleted_at).map((m) => ({ src: `/media/${m.id}`, alt: m.body || 'Imagem' })),
@@ -727,6 +756,7 @@ export function Conversation({
             });
           return (
             <div key={m.id}>
+              {eventLines(i)}
               {showDay && (
                 <div className="my-3 flex justify-center">
                   <span className="rounded-full bg-surface-2 px-3 py-1 text-[9px] text-muted">{day}</span>
@@ -953,6 +983,7 @@ export function Conversation({
           );
         })}
 
+        {eventLines(chronological.length)}
         {queued.map((o) => (
           <OutgoingBubble key={o.id} item={o} onRetried={(row) => { upsertOut({ ...row, status: 'pending', error: null }); void watchOut(row.id); }} onDiscarded={dropOut} onResend={resendOutgoing} now={nowTick} quoted={o.quoted_message_id ? byId.get(o.quoted_message_id) : undefined} renderText={(t) => withMentions(t, mentionName)} />
         ))}

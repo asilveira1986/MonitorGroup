@@ -17,6 +17,7 @@ import type { QuickReply } from '@/lib/quick-replies';
 import { Avatar } from '@/components/avatar';
 import { TagEditor, type CustomerTag } from '@/components/customer-tags';
 import { Conversation } from './conversation';
+import type { GroupEvent } from '@/lib/group-events';
 import { GroupFiles } from './group-files';
 import { GroupCopiesSyncButton, HistoryRecoveryButton } from './history-recovery';
 import { FollowupBar } from './followup';
@@ -35,7 +36,7 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
 
   const recentlySent = minutesAgo(5);
   // tudo numa ida só ao banco (cada ida custa uma viagem de rede): o grupo, as mensagens e o que a tela precisa
-  const [{ data: group }, { data: msgs }, { data: settings }, { data: stats }, { data: members }, { data: typeInd }, { data: outgoing }, { data: canReplyHere }, { data: canDemandsHere }, { data: canAlertsHere }, { data: sectors }, { data: groupMembers }, { data: quickReplies }, { data: closingCfg }, , { data: canPrivate }, { data: tagRows }] = await Promise.all([
+  const [{ data: group }, { data: msgs }, { data: settings }, { data: stats }, { data: members }, { data: typeInd }, { data: outgoing }, { data: canReplyHere }, { data: canDemandsHere }, { data: canAlertsHere }, { data: sectors }, { data: groupMembers }, { data: quickReplies }, { data: closingCfg }, , { data: canPrivate }, { data: tagRows }, { data: groupEvents }] = await Promise.all([
     supabase.from('groups').select('*, team_members(name)').eq('id', id).maybeSingle(),
     // só as mais recentes; as anteriores são carregadas ao rolar a conversa
     supabase
@@ -74,6 +75,8 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
     supabase.rpc('can_use_private_chats'),
     // etiquetas de clientes (0103)
     supabase.from('customer_tags').select('id, name, color').order('name'),
+    // entradas e saídas de participantes, como linhas da conversa (0225; sem o script, vem vazio)
+    supabase.from('group_events').select('id, type, people, actor, created_at').eq('group_id', id).order('created_at', { ascending: false }).limit(300),
   ]);
   // o que depende do grupo, também junto: a imagem dele e a hora da mensagem da pendência (pode estar além das mensagens carregadas)
   const followupMessageId = (group as { followup_message_id?: string | null } | null)?.followup_message_id ?? null;
@@ -340,6 +343,7 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
             canPrivate={Boolean(canPrivate)}
             contacts={(groupMembers ?? []) as { jid: string; lid?: string | null; phone: string | null; name: string | null; is_me?: boolean }[]}
             initial={(msgs ?? []) as Message[]}
+            events={(groupEvents ?? []) as GroupEvent[]}
             timeZone={tz}
             slaSeconds={sla}
             pendingSince={g.pending_since}

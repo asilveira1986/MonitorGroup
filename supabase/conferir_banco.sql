@@ -277,6 +277,7 @@ from (values
   (213, 'Resumo diário: todos os grupos como destino, com marca de interno (0222)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and pg_get_function_result(oid) like '%internal%')),
   (214, 'Resumo diário: cada grupo uma vez só (0223)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and pg_get_function_result(oid) like '%jid%')),
   (215, 'Resumo diário: lista de grupos mais rápida (0224)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and prosrc like '%internal_ids as materialized%')),
-  (216, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (216, 'Entradas e saídas no grupo, na conversa (0225)', to_regclass('public.group_events') is not null),
+  (217, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
