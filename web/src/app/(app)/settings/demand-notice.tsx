@@ -104,7 +104,7 @@ export function DemandNotice({
   /** horários do envio, "HH:MM" (só no resumo diário) */
   times?: string[];
   /** grupos do WhatsApp que podem receber o resumo e os escolhidos (só no resumo diário) */
-  groups?: { id: string; name: string; instance_id: string | null }[];
+  groups?: { id: string; name: string; instance_id: string | null; internal?: boolean }[];
   groupIds?: string[];
   /** números conectados e o escolhido para enviar o resumo (nulo = o primeiro conectado) */
   instances?: { id: string; name: string; phone: string | null; status: string }[];
@@ -243,7 +243,7 @@ export function DemandNotice({
             <div>
               <p className="text-sm text-ink-2">Enviar também para estes grupos do WhatsApp (todos os grupos pendentes)</p>
               <p className="text-[9px] text-muted">
-                Só aparecem grupos internos: todos os participantes são da equipe (cadastrados em Pessoas, com telefone) ou números conectados, nenhum cliente. O resumo lista nomes de grupos de clientes, por isso não vai para grupos com cliente.
+                O resumo lista os nomes dos grupos de clientes: prefira os grupos marcados como internos (só a equipe). Um grupo com cliente vê esses nomes.
               </p>
               {eligible.length > 12 && (
                 <input
@@ -267,9 +267,10 @@ export function DemandNotice({
                         onChange={(e) => setSelGroups(e.target.checked ? [...selGroups, g.id] : selGroups.filter((x) => x !== g.id))}
                       />
                       <span className="truncate">{g.name}</span>
+                      {g.internal && <span className="shrink-0 rounded-md bg-surface-2 px-1.5 text-[9px] text-muted">interno</span>}
                     </label>
                   ))}
-                {eligible.length === 0 && <p className="text-xs text-muted">Nenhum grupo interno{selInstance ? ' neste número' : ''}. Confira se os participantes estão cadastrados em Pessoas com o telefone.</p>}
+                {eligible.length === 0 && <p className="text-xs text-muted">Nenhum grupo{selInstance ? ' neste número' : ''}.</p>}
               </div>
               {selGroups.length > 0 && <p className="mt-1 text-[9px] text-muted">{selGroups.length} grupo(s) escolhido(s)</p>}
             </div>

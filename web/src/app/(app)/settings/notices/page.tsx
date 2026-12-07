@@ -17,11 +17,11 @@ export default async function NoticesPage() {
   const supabase = await createClient();
   const [{ data }, { data: groupRows }, { data: instanceRows }] = await Promise.all([
     appSettings(),
-    // destinos possíveis do resumo diário de pendências (0221): só grupos internos (só a equipe, nenhum cliente)
+    // destinos possíveis do resumo diário de pendências (0222): todos os grupos, com a marca dos internos (só a equipe)
     isAdmin ? supabase.rpc('pending_daily_group_options') : Promise.resolve({ data: [] }),
     supabase.from('whatsapp_instances').select('id, name, phone, status').order('created_at'),
   ]);
-  const allGroups = (groupRows ?? []) as { id: string; name: string; instance_id: string | null }[];
+  const allGroups = (groupRows ?? []) as { id: string; name: string; instance_id: string | null; internal: boolean }[];
   const instances = (instanceRows ?? []) as { id: string; name: string; phone: string | null; status: string }[];
   const s = (data ?? {}) as Row;
   const heading = 'px-1 pt-2 text-sm font-semibold text-ink';
