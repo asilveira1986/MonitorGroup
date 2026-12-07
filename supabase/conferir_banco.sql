@@ -271,6 +271,7 @@ from (values
   (207, 'Resumo diário dos grupos pendentes no WhatsApp (0216)', to_regprocedure('public.queue_pending_daily()') is not null),
   (208, 'Resumo diário para números escolhidos (0217)', to_regprocedure('public.normalize_whats_phone(text)') is not null),
   (209, 'Testar o resumo diário agora (0218)', to_regprocedure('public.send_pending_daily_test()') is not null),
-  (210, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (210, 'Resumo diário: sem quantidade e sem grupo repetido (0219)', (select prosrc like '%distinct on (coalesce(g.jid%' from pg_proc where proname = 'pending_daily_body' and pronamespace = 'public'::regnamespace)),
+  (211, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
