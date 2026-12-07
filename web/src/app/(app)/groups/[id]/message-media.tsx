@@ -1,11 +1,12 @@
 'use client';
 
-import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, X } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { AudioPlayer } from '@/components/audio-player';
 import { formatSize } from '@/lib/format';
 import { getGallery } from '@/lib/image-gallery';
-import type { Message } from '@/lib/types';
+import { DOCUMENT_KIND_LABEL } from '@/lib/document-ai';
+import type { DocumentAiResult, Message } from '@/lib/types';
 
 const UNAVAILABLE: Record<string, (m: Message) => string> = {
   too_large: (m) => `Arquivo grande demais para guardar${m.media_size ? ` (${formatSize(m.media_size)})` : ''}. Veja no celular.`,
@@ -128,6 +129,7 @@ export function MessageMedia({ message: m, onViewed }: { message: Message; onVie
           />
         </button>
         {zoom && <Lightbox src={src} alt={sticker ? 'Figurinha' : label} onClose={() => setZoom(false)} />}
+        {m.doc_ai && <DocumentAiNote result={m.doc_ai} />}
       </>
     );
   }
@@ -152,6 +154,7 @@ export function MessageMedia({ message: m, onViewed }: { message: Message; onVie
   }
 
   return (
+    <>
     <div className="mb-1 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface-2/60 px-3 py-2">
       <FileText className="h-5 w-5 shrink-0 text-muted" aria-hidden />
       <span className="min-w-0 flex-1 truncate text-sm">
@@ -173,6 +176,68 @@ export function MessageMedia({ message: m, onViewed }: { message: Message; onVie
       >
         <Download className="h-3.5 w-3.5" /> Baixar
       </a>
+    </div>
+    {m.doc_ai && <DocumentAiNote result={m.doc_ai} />}
+    </>
+  );
+}
+
+const brDate = (iso: string) => (/^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : iso);
+
+/** O que a IA leu no arquivo (0226): tipo, resumo, ação pedida e, ao abrir, os dados principais. */
+function DocumentAiNote({ result: a }: { result: DocumentAiResult }) {
+  const kind = DOCUMENT_KIND_LABEL[a.tipo] ?? 'Documento';
+  return (
+    <div className="mb-1 rounded-xl border border-line bg-surface px-3 py-2 text-xs">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span className="inline-flex items-center gap-1 font-semibold text-brand-text">
+          <Sparkles className="h-3.5 w-3.5" aria-hidden /> {kind}
+        </span>
+        {a.titulo && <span className="text-ink-2">{a.titulo}</span>}
+        {a.model === 'regras' ? (
+          <span className="text-muted">(lido por regras)</span>
+        ) : (
+          a.confianca !== 'alta' && <span className="text-muted">(IA {a.confianca === 'media' ? 'com alguma dúvida' : 'em dúvida'})</span>
+        )}
+      </div>
+      {a.resumo && <p className="mt-1 text-ink-2">{a.resumo}</p>}
+      {!a.legivel && (
+        <p className="mt-1 inline-flex items-center gap-1 text-warning-ink">
+          <AlertTriangle className="h-3.5 w-3.5" aria-hidden /> Arquivo ilegível ou incompleto
+        </p>
+      )}
+      {a.juridico && (a.juridico.processo || a.juridico.data_limite || a.juridico.prazo_dias > 0 || a.juridico.audiencia) && (
+        <p className="mt-1 text-ink-2">
+          {[
+            a.juridico.processo && `Proc. ${a.juridico.processo}`,
+            a.juridico.orgao,
+            a.juridico.data_limite
+              ? `prazo até ${brDate(a.juridico.data_limite)}`
+              : a.juridico.prazo_dias > 0 && `prazo de ${a.juridico.prazo_dias} dias ${a.juridico.prazo_tipo === 'corridos' ? 'corridos' : 'úteis'}`,
+            a.juridico.audiencia && `audiência ${brDate(a.juridico.audiencia)}${a.juridico.audiencia.slice(11, 16) ? ` às ${a.juridico.audiencia.slice(11, 16)}` : ''}`,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+      )}
+      {a.pede_acao && a.acao && (
+        <p className="mt-1">
+          <b>Ação:</b> {a.acao}
+        </p>
+      )}
+      {a.campos.length > 0 && (
+        <details className="mt-1">
+          <summary className="cursor-pointer text-muted hover:text-ink">Dados do documento ({a.campos.length})</summary>
+          <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+            {a.campos.map((c, i) => (
+              <div key={i} className="contents">
+                <dt className="text-muted">{c.nome}</dt>
+                <dd className="break-words">{c.valor}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
     </div>
   );
 }

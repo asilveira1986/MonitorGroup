@@ -152,6 +152,8 @@ export type Message = {
   quoted_type?: string | null;
   /** stored | too_large | failed | expired */
   media_status?: string | null;
+  /** análise do documento por IA (0226) */
+  doc_ai?: DocumentAiResult | null;
   /** quando a mensagem do cliente foi vista: lida no celular conectado ou baixa no painel */
   seen_at?: string | null;
   seen_via?: string | null;
@@ -277,6 +279,14 @@ export type AppSettings = {
   conversation_ai_enabled?: boolean;
   /** teto de análises por mês (0 = sem limite) */
   conversation_ai_monthly_limit?: number | null;
+  /** análise de documentos por IA (0226; desligada por padrão) */
+  document_ai_enabled?: boolean;
+  document_ai_types?: string[] | null;
+  document_ai_alert_kinds?: string[] | null;
+  document_ai_monthly_limit?: number | null;
+  document_ai_demand_kinds?: string[] | null;
+  /** 'rules' (só regras, sem IA) ou 'ai' */
+  document_ai_mode?: string | null;
   reply_enabled: boolean;
   reply_sign_name: boolean;
   /** assinatura no privado (0116) */
@@ -402,7 +412,7 @@ export type Demand = {
   confirmed_at: string | null;
   followups_count: number;
   reopened_count: number;
-  source: 'manual' | 'keyword' | 'ai' | 'commitment';
+  source: 'manual' | 'keyword' | 'ai' | 'commitment' | 'document';
   created_at: string;
   updated_at: string;
   /** observação escrita na entrega (0092), enviada ao cliente */
@@ -428,4 +438,29 @@ export type MyPermissions = {
   reply_groups: string[];
   demand_groups: string[];
   alert_groups: string[];
+};
+
+/** Resultado da análise de documentos por IA (0226), gravado em messages.doc_ai pelo worker. */
+export type DocumentAiResult = {
+  tipo: string;
+  titulo: string;
+  resumo: string;
+  campos: { nome: string; valor: string }[];
+  legivel: boolean;
+  pede_acao: boolean;
+  acao: string;
+  confianca: 'alta' | 'media' | 'baixa';
+  /** só em documentos jurídicos (0226); ausente em análises antigas */
+  juridico?: {
+    processo: string;
+    orgao: string;
+    partes: string;
+    data_ciencia: string;
+    prazo_dias: number;
+    prazo_tipo: 'uteis' | 'corridos' | 'nenhum';
+    data_limite: string;
+    audiencia: string;
+  };
+  model?: string;
+  analyzed_at?: string;
 };
