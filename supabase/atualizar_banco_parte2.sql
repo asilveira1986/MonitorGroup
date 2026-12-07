@@ -344,7 +344,8 @@ begin
   (215, 'Resumo diário: lista de grupos mais rápida (0224)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and prosrc like '%internal_ids as materialized%')),
   (216, 'Entradas e saídas no grupo, na conversa (0225)', to_regclass('public.group_events') is not null),
   (217, 'Análise de documentos, por regras ou IA (0226)', exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'app_settings' and column_name = 'document_ai_mode')),
-  (218, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (218, 'Excluir conexão: cascata passa pela trava dos grupos (0227)', (select prosrc like '%exclusão em cascata (0227)%' from pg_proc where proname = 'guard_group_write' and pronamespace = 'public'::regnamespace)),
+  (219, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -353,7 +354,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225,0226', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225,0226,0227', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -13000,6 +13001,88 @@ notify pgrst, 'reload schema';
 $mig0226$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0227_cascade_delete_guard.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0227', $mig0227$
+-- =====================================================================
+-- Excluir uma conexão de WhatsApp (ou um grupo) dava "Seu setor não tem permissão para responder neste grupo."
+--
+-- A exclusão apaga em cascata os grupos da conexão e, deles, as mensagens enviadas, demandas e alertas. A trava
+-- guard_group_write() (0027/0093) dessas tabelas confere a permissão no grupo, mas o grupo já foi apagado naquele
+-- momento: has_group_permission() não o encontra e a trava recusa, desfazendo a exclusão inteira. Agora, numa
+-- exclusão cujo grupo já não existe (cascata), a trava deixa passar; o resto da função é o mesmo da 0093.
+-- =====================================================================
+
+create or replace function public.guard_group_write()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  v_group uuid;
+  v_perm  text := tg_argv[0];
+begin
+  if not public.acting_user() then
+    return coalesce(new, old);  -- worker / chave de serviço
+  end if;
+  -- avisos automáticos do sistema ao cliente (demanda registrada/concluída, 0093): não dependem da
+  -- permissão de quem registrou ou entregou
+  if current_setting('app.system_notice', true) = 'on' then
+    return coalesce(new, old);
+  end if;
+
+  if not public.can_write() then
+    raise exception 'Seu perfil é somente para ver os painéis.' using errcode = '42501';
+  end if;
+
+  if tg_table_name = 'groups' then
+    -- só administradores mudam o setor do grupo
+    if tg_op = 'UPDATE' and new.sector_id is distinct from old.sector_id and not public.is_admin() then
+      raise exception 'Só administradores mudam o setor de um grupo.' using errcode = '42501';
+    end if;
+    v_group := coalesce(new.id, old.id);
+  else
+    v_group := coalesce(new.group_id, old.group_id);
+  end if;
+
+  -- alerta sem grupo: qualquer usuário que pode alterar dados trata
+  if v_group is null then
+    return coalesce(new, old);
+  end if;
+
+  -- exclusão em cascata (0227): ao excluir uma conexão de WhatsApp ou um grupo, o banco apaga o grupo e depois as
+  -- mensagens, demandas e alertas dele; quando chega aqui o grupo já não existe e a conferência de permissão falhava
+  -- ("Seu setor não tem permissão para responder neste grupo."). A exclusão do grupo já foi autorizada: deixa passar.
+  if tg_op = 'DELETE' and not exists (select 1 from public.groups where id = v_group) then
+    return old;
+  end if;
+
+  -- o responsável marca a própria demanda como entregue, mesmo fora do setor (0063);
+  -- só a entrega: responsável, prazo, descrição e tipo continuam iguais
+  -- (os campos da demanda só são lidos em gravações de demandas: as outras tabelas não os têm)
+  if tg_table_name = 'demands' and tg_op = 'UPDATE' then
+    if new.status = 'entregue' and old.status is distinct from 'entregue'
+       and new.assignee_id is not distinct from old.assignee_id
+       and new.promised_at is not distinct from old.promised_at
+       and new.description is not distinct from old.description
+       and new.type is not distinct from old.type
+       and new.assignee_id = any(public.my_team_member_ids()) then
+      return new;
+    end if;
+  end if;
+
+  if not public.has_group_permission(v_group, v_perm) then
+    raise exception '%', case v_perm
+      when 'reply' then 'Seu setor não tem permissão para responder neste grupo.'
+      when 'demands' then 'Seu setor não tem permissão para gerenciar demandas deste grupo.'
+      when 'alerts' then 'Seu setor não tem permissão para tratar alertas deste grupo.'
+      else 'Este grupo não pertence ao seu setor.' end
+      using errcode = '42501';
+  end if;
+  return coalesce(new, old);
+end;
+$$;
+
+notify pgrst, 'reload schema';
+$mig0227$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -13287,6 +13370,7 @@ from (values
   (215, 'Resumo diário: lista de grupos mais rápida (0224)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and prosrc like '%internal_ids as materialized%')),
   (216, 'Entradas e saídas no grupo, na conversa (0225)', to_regclass('public.group_events') is not null),
   (217, 'Análise de documentos, por regras ou IA (0226)', exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'app_settings' and column_name = 'document_ai_mode')),
-  (218, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (218, 'Excluir conexão: cascata passa pela trava dos grupos (0227)', (select prosrc like '%exclusão em cascata (0227)%' from pg_proc where proname = 'guard_group_write' and pronamespace = 'public'::regnamespace)),
+  (219, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
