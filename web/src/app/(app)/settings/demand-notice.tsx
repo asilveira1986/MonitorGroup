@@ -1,9 +1,10 @@
 'use client';
 
-import { MessageSquareText, Plus, Save, Send, X } from 'lucide-react';
+import { MessageSquareText, Plus, Save, Search, Send, X } from 'lucide-react';
 import { useState, useTransition } from 'react';
 import { toast } from 'sonner';
 import { Button, Card, CardHeader, Textarea, Toggle } from '@/components/ui';
+import { matchesSearch, uniqueGroups } from '@/lib/group-options';
 import { saveDemandNotice, testPendingDaily } from '../demands/actions';
 
 const KINDS = {
@@ -104,7 +105,7 @@ export function DemandNotice({
   /** horários do envio, "HH:MM" (só no resumo diário) */
   times?: string[];
   /** grupos do WhatsApp que podem receber o resumo e os escolhidos (só no resumo diário) */
-  groups?: { id: string; name: string; instance_id: string | null; internal?: boolean }[];
+  groups?: { id: string; name: string; instance_id: string | null; jid?: string | null; internal?: boolean }[];
   groupIds?: string[];
   /** números conectados e o escolhido para enviar o resumo (nulo = o primeiro conectado) */
   instances?: { id: string; name: string; phone: string | null; status: string }[];
@@ -122,7 +123,9 @@ export function DemandNotice({
   const [selGroups, setSelGroups] = useState<string[]>(groupIds ?? []);
   const [groupFilter, setGroupFilter] = useState('');
   const [selInstance, setSelInstance] = useState<string>(instanceId ?? '');
-  const eligible = (groups ?? []).filter((g) => !selInstance || g.instance_id === selInstance);
+  // os grupos do número escolhido, cada grupo do WhatsApp uma vez só (cópias em números diferentes têm o mesmo jid)
+  const connected = new Set((instances ?? []).filter((i) => i.status === 'connected').map((i) => i.id));
+  const eligible = uniqueGroups((groups ?? []).filter((g) => !selInstance || g.instance_id === selInstance), selGroups, connected);
   const [phoneList, setPhoneList] = useState(phones ?? '');
   const [toTeam, setToTeam] = useState(team ?? true);
   const [pending, start] = useTransition();
@@ -245,19 +248,21 @@ export function DemandNotice({
               <p className="text-[9px] text-muted">
                 O resumo lista os nomes dos grupos de clientes: prefira os grupos marcados como internos (só a equipe). Um grupo com cliente vê esses nomes.
               </p>
-              {eligible.length > 12 && (
+              <div className="relative mt-1">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" aria-hidden />
                 <input
+                  type="search"
                   value={groupFilter}
                   onChange={(e) => setGroupFilter(e.target.value)}
-                  placeholder="Buscar grupo"
-                  aria-label="Buscar grupo"
+                  placeholder="Pesquisar grupo"
+                  aria-label="Pesquisar grupo"
                   disabled={disabled || !on}
-                  className="mt-1 h-8 w-full rounded-xl border border-line bg-surface px-2 text-xs"
+                  className="h-8 w-full rounded-xl border border-line bg-surface pl-8 pr-2 text-xs"
                 />
-              )}
+              </div>
               <div className="mt-1 max-h-48 overflow-y-auto rounded-xl border border-line p-2">
                 {eligible
-                  .filter((g) => selGroups.includes(g.id) || g.name.toLowerCase().includes(groupFilter.trim().toLowerCase()))
+                  .filter((g) => selGroups.includes(g.id) || matchesSearch(g.name, groupFilter))
                   .map((g) => (
                     <label key={g.id} className="flex items-center gap-2 py-0.5 text-xs">
                       <input
@@ -271,6 +276,9 @@ export function DemandNotice({
                     </label>
                   ))}
                 {eligible.length === 0 && <p className="text-xs text-muted">Nenhum grupo{selInstance ? ' neste número' : ''}.</p>}
+                {eligible.length > 0 && !eligible.some((g) => selGroups.includes(g.id) || matchesSearch(g.name, groupFilter)) && (
+                  <p className="text-xs text-muted">Nenhum grupo encontrado para “{groupFilter}”.</p>
+                )}
               </div>
               {selGroups.length > 0 && <p className="mt-1 text-[9px] text-muted">{selGroups.length} grupo(s) escolhido(s)</p>}
             </div>

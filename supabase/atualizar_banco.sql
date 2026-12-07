@@ -339,7 +339,8 @@ begin
   (211, 'Resumo diário: vários horários e grupos de destino (0220)', to_regprocedure('public.pending_daily_slot(text[],timestamp)') is not null),
   (212, 'Resumo diário: número de envio e só grupos internos (0221)', to_regprocedure('public.internal_group_ids(uuid)') is not null),
   (213, 'Resumo diário: todos os grupos como destino, com marca de interno (0222)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and pg_get_function_result(oid) like '%internal%')),
-  (214, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (214, 'Resumo diário: cada grupo uma vez só (0223)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and pg_get_function_result(oid) like '%jid%')),
+  (215, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -348,7 +349,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -29190,6 +29191,56 @@ revoke all on function public.pending_daily_targets(public.app_settings) from pu
 $mig0222$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0223_pending_daily_groups_unique.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0223', $mig0223$
+-- =====================================================================
+-- Resumo diário de pendências: cada grupo uma vez só.
+--
+--  * O mesmo grupo do WhatsApp aparece uma vez por número conectado que
+--    participa dele (cópias com o mesmo jid, veja a 0166). A lista da tela
+--    ganha o jid para mostrar cada grupo uma vez.
+--  * No envio, duas cópias do mesmo grupo escolhidas juntas (ou uma de cada
+--    número) viram uma só mensagem: fica a cópia do número de envio, quando
+--    há um, ou a primeira.
+--  * Substitui pending_daily_group_options() e pending_daily_targets() (0222).
+-- =====================================================================
+
+drop function if exists public.pending_daily_group_options();
+create or replace function public.pending_daily_group_options()
+returns table (id uuid, name text, instance_id uuid, internal boolean, jid text) language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Só administradores configuram o resumo.' using errcode = '42501';
+  end if;
+  return query
+    select g.id, g.name, g.instance_id, g.id in (select public.internal_group_ids(g.company_id)), g.jid
+      from public.groups g
+     where g.company_id = public.current_company_id() and g.removed_at is null
+     order by g.name;
+end;
+$$;
+revoke all on function public.pending_daily_group_options() from public, anon;
+grant execute on function public.pending_daily_group_options() to authenticated;
+
+create or replace function public.pending_daily_targets(s public.app_settings)
+returns table (kind text, phone text, group_id uuid) language sql stable security definer set search_path = public as $$
+  select 'tel'::text, n.p, null::uuid
+    from (select distinct public.normalize_whats_phone(x) as p from unnest(s.pending_daily_whats_phones) x) n
+   where n.p is not null
+  union all
+  select 'grp'::text, null::text, x.id
+    from (
+      select distinct on (coalesce(g.jid, g.id::text)) g.id
+        from public.groups g
+       where g.id = any(s.pending_daily_whats_group_ids) and g.company_id = s.company_id and g.removed_at is null
+         and (s.pending_daily_whats_instance_id is null or g.instance_id = s.pending_daily_whats_instance_id)
+       order by coalesce(g.jid, g.id::text), (g.instance_id is not distinct from s.pending_daily_whats_instance_id) desc, g.id
+    ) x
+$$;
+revoke all on function public.pending_daily_targets(public.app_settings) from public, anon, authenticated;
+$mig0223$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -29473,6 +29524,7 @@ from (values
   (211, 'Resumo diário: vários horários e grupos de destino (0220)', to_regprocedure('public.pending_daily_slot(text[],timestamp)') is not null),
   (212, 'Resumo diário: número de envio e só grupos internos (0221)', to_regprocedure('public.internal_group_ids(uuid)') is not null),
   (213, 'Resumo diário: todos os grupos como destino, com marca de interno (0222)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and pg_get_function_result(oid) like '%internal%')),
-  (214, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (214, 'Resumo diário: cada grupo uma vez só (0223)', exists (select 1 from pg_proc where proname = 'pending_daily_group_options' and pronamespace = 'public'::regnamespace and pg_get_function_result(oid) like '%jid%')),
+  (215, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

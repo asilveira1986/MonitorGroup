@@ -21,7 +21,7 @@ export default async function NoticesPage() {
     isAdmin ? supabase.rpc('pending_daily_group_options') : Promise.resolve({ data: [] }),
     supabase.from('whatsapp_instances').select('id, name, phone, status').order('created_at'),
   ]);
-  const allGroups = (groupRows ?? []) as { id: string; name: string; instance_id: string | null; internal: boolean }[];
+  const allGroups = (groupRows ?? []) as { id: string; name: string; instance_id: string | null; internal: boolean; jid: string | null }[];
   const instances = (instanceRows ?? []) as { id: string; name: string; phone: string | null; status: string }[];
   const s = (data ?? {}) as Row;
   const heading = 'px-1 pt-2 text-sm font-semibold text-ink';

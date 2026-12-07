@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
-const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test', '0219_pending_daily_dedupe', '0220_pending_daily_groups_times', '0221_pending_daily_instance_internal', '0222_pending_daily_all_groups']
+const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test', '0219_pending_daily_dedupe', '0220_pending_daily_groups_times', '0221_pending_daily_instance_internal', '0222_pending_daily_all_groups', '0223_pending_daily_groups_unique']
   .map((f) => readFileSync(new URL(`../../../supabase/migrations/${f}.sql`, import.meta.url), 'utf8'))
   .join('\n');
 const CO = '00000000-0000-0000-0000-0000000000c1';
@@ -325,4 +325,29 @@ test('sem número escolhido, instance_id fica vazio (o primeiro conectado)', asy
   await run(db);
   const rows = (await db.query<{ instance_id: string | null }>('select instance_id from public.team_whatsapp_queue')).rows;
   assert.ok(rows.length > 0 && rows.every((r) => r.instance_id === null));
+});
+
+test('duas cópias do mesmo grupo (mesmo jid) escolhidas juntas viram uma só mensagem', async () => {
+  const COPY = '00000000-0000-0000-0000-0000000000b8';
+  const prepare = async (opts: Parameters<typeof setup>[0]) => {
+    const db = await setup(opts);
+    await db.query("update public.groups set jid = 'g3@g.us' where id = $1", [G3]);
+    await db.query(`insert into public.groups (id, company_id, jid, instance_id, name) values ($1, $2, 'g3@g.us', $3, 'Equipe')`, [COPY, CO, I2]);
+    return db;
+  };
+  const db = await prepare({ groupIds: [G3, COPY], team: false });
+  assert.equal(await run(db), 1);
+  assert.equal((await db.query('select 1 from public.team_whatsapp_queue')).rows.length, 1);
+  // com o número de envio escolhido, fica a cópia dele
+  const chosen = await prepare({ groupIds: [G3, COPY], team: false, instanceId: I2 });
+  assert.equal(await run(chosen), 1);
+  assert.equal((await chosen.query<{ group_id: string }>('select group_id from public.team_whatsapp_queue')).rows[0].group_id, COPY);
+});
+
+test('as opções da tela trazem o jid para a tela mostrar cada grupo uma vez', async () => {
+  const db = await setup();
+  await db.query("update public.groups set jid = 'g3@g.us' where id = $1", [G3]);
+  await asUser(db, ADMIN);
+  const rows = (await db.query<{ id: string; jid: string | null }>('select id, jid from public.pending_daily_group_options()')).rows;
+  assert.equal(rows.find((r) => r.id === G3)!.jid, 'g3@g.us');
 });
