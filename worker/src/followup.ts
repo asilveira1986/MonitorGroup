@@ -382,6 +382,15 @@ export function confirmsAndInforms(type: string, body: string | null | undefined
   return !text.split(' ').some((w) => NOT_PLAIN.has(w) || CONFIRM_BLOCKERS.has(w));
 }
 
+const EMAIL_RE = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
+// telefone: 8 a 13 dígitos, com ou sem DDD, espaços, hífen ou parênteses
+function hasContactData(body: string | null): boolean {
+  if (!body) return false;
+  if (EMAIL_RE.test(body)) return true;
+  const digits = body.replace(/\D/g, '');
+  return /\d{4}[\s-]?\d{4}/.test(body) && digits.length >= 8 && digits.length <= 13;
+}
+
 export function classifyFollowup(messages: FollowupMessage[], opts: FollowupOptions): FollowupResult {
   const requestPhrases = opts.requestPhrases?.length ? opts.requestPhrases : DEFAULT_REQUEST_PHRASES;
   const deliveryPhrases = opts.deliveryPhrases?.length ? opts.deliveryPhrases : DEFAULT_DELIVERY_PHRASES;
@@ -485,6 +494,11 @@ export function classifyFollowup(messages: FollowupMessage[], opts: FollowupOpti
     // não pede resposta da empresa, mesmo sozinho (sem uma confirmação depois). Se a equipe pediu algo ao cliente, vale a regra abaixo.
     if (s.status !== 'client' && answersTeam(ordered, i) && confirmsAndInforms(m.type, m.body, deliveryPhrases)) {
       held.push(m.id);
+      continue;
+    }
+    // a equipe pediu um dado (e-mail, telefone) e o cliente o enviou: e-mail ou número de telefone na resposta é a entrega pedida
+    if (s.status === 'client' && m.type === 'text' && hasContactData(m.body)) {
+      set('company', 'received', m);
       continue;
     }
     if (s.status === 'client' && (hasFile || findPhrase(text, deliveryPhrases))) {
