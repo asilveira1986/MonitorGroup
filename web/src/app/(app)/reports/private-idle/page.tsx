@@ -7,7 +7,7 @@ import { requireMenu } from '@/lib/auth';
 import { cn, formatDateTime, formatPhone } from '@/lib/format';
 import { filterIdle, IDLE_PRESETS, idleDays, lastSpeakerLabel, parseIdleDays, parseSpeaker, type IdleChat } from '@/lib/private-idle';
 import { createClient } from '@/lib/supabase/server';
-import { ReportTabs } from '../tabs';
+import { ApplyHint, isApplied, ReportsBackLink } from '../back-link';
 import { IdleTable, type IdleRow } from './idle-table';
 
 export const metadata: Metadata = { title: 'Monitor Group · Conversas privadas sem interação' };
@@ -30,8 +30,7 @@ export default async function PrivateIdleReportPage({ searchParams }: PageProps<
   if (!allowed) {
     return (
       <>
-        <PageHeader title="Relatórios" description="Conversas privadas com clientes sem interação." />
-        <ReportTabs active="/reports/private-idle" privateAllowed={false} />
+        <PageHeader title="Conversas privadas sem interação" action={<ReportsBackLink />} />
         <Card>
           <EmptyState
             icon={<Lock />}
@@ -47,8 +46,10 @@ export default async function PrivateIdleReportPage({ searchParams }: PageProps<
   const speaker = parseSpeaker(sp.speaker);
   const assignee = typeof sp.assignee === 'string' && (sp.assignee === 'none' || /^[0-9a-f-]{36}$/i.test(sp.assignee)) ? sp.assignee : 'all';
 
+  // os dados só carregam depois de aplicar os filtros
+  const applied = isApplied(sp);
   const [{ data, error }, { data: instances }, { data: agentRows }] = await Promise.all([
-    supabase.rpc('private_idle_report', { p_days: days, p_limit: LIMIT }),
+    applied ? supabase.rpc('private_idle_report', { p_days: days, p_limit: LIMIT }) : Promise.resolve({ data: null, error: null }),
     supabase.from('whatsapp_instances').select('id, name, phone'),
     supabase.rpc('private_chat_agents'),
   ]);
@@ -73,7 +74,7 @@ export default async function PrivateIdleReportPage({ searchParams }: PageProps<
 
   const waitingClient = filtered.filter((c) => c.last_from_me === false).length;
   const link = (d: number) => {
-    const q = new URLSearchParams({ days: String(d) });
+    const q = new URLSearchParams({ days: String(d), aplicar: '1' });
     if (speaker !== 'all') q.set('speaker', speaker);
     if (assignee !== 'all') q.set('assignee', assignee);
     return `/reports/private-idle?${q.toString()}`;
@@ -82,12 +83,13 @@ export default async function PrivateIdleReportPage({ searchParams }: PageProps<
   return (
     <>
       <PageHeader
-        title="Relatórios"
+        title="Conversas privadas sem interação"
         description="Conversas privadas em aberto, sem nenhuma mensagem há pelo menos o número de dias escolhido."
+        action={<ReportsBackLink />}
       />
-      <ReportTabs active="/reports/private-idle" privateAllowed />
       <div className="space-y-4">
         <form method="get" className="flex flex-wrap items-end gap-3 rounded-2xl border border-line bg-surface p-4 shadow-sm print:hidden">
+          <input type="hidden" name="aplicar" value="1" />
           <div>
             <label htmlFor="idle-days" className="block text-xs text-muted">
               Sem interação há (dias)
@@ -138,7 +140,9 @@ export default async function PrivateIdleReportPage({ searchParams }: PageProps<
           </div>
         </form>
 
-        {error ? (
+        {!applied ? (
+          <ApplyHint />
+        ) : error ? (
           <Card>
             <EmptyState
               icon={<AlertTriangle />}

@@ -7,7 +7,7 @@ import { addDays, midnightInTz, todayYmd } from '@/lib/indicator-filters';
 import { daysInRange, parseRange } from '@/lib/messages-range';
 import { bucketFor, buildSeries, type PeriodRow } from '@/lib/messages-series';
 import { createClient } from '@/lib/supabase/server';
-import { ReportTabs } from '../tabs';
+import { ApplyHint, isApplied, ReportsBackLink } from '../back-link';
 import { MessagesFilters } from './filters';
 import { MessagesView } from './messages-view';
 
@@ -48,7 +48,10 @@ export default async function MessagesByPeriodPage({ searchParams }: PageProps<'
 
   const call = (from: Date, to: Date, b: string) =>
     supabase.rpc('messages_by_period', { p_from: from.toISOString(), p_to: to.toISOString(), p_group_id: group, p_origin: origin, p_bucket: b });
-  const [cur, prev] = await Promise.all([call(fromDate, toDate, bucket), call(prevFrom, fromDate, 'day')]);
+  // os dados só carregam depois de aplicar os filtros
+  const applied = isApplied(sp);
+  const none = { data: null, error: null } as { data: unknown; error: { message: string } | null };
+  const [cur, prev] = applied ? await Promise.all([call(fromDate, toDate, bucket), call(prevFrom, fromDate, 'day')]) : [none, none];
 
   const scopeLabel = [
     range.from === range.to ? dmy(range.from) : `${dmy(range.from)} a ${dmy(range.to)}`,
@@ -65,8 +68,8 @@ export default async function MessagesByPeriodPage({ searchParams }: PageProps<'
       <PageHeader
         title="Mensagens por período"
         description="Quantas mensagens foram recebidas (clientes) e enviadas (equipe) no intervalo que você escolher."
+        action={<ReportsBackLink />}
       />
-      <ReportTabs active="/reports/messages" privateAllowed={Boolean(privateAllowed)} />
       <div className="space-y-4">
         <MessagesFilters
           from={range.from}
@@ -80,7 +83,9 @@ export default async function MessagesByPeriodPage({ searchParams }: PageProps<'
         {range.adjusted && (
           <p className="text-xs text-muted print:hidden">As datas foram ajustadas: a data final não passa de hoje e o intervalo máximo é de um ano.</p>
         )}
-        {cur.error ? (
+        {!applied ? (
+          <ApplyHint />
+        ) : cur.error ? (
           <Card>
             <EmptyState
               icon={<AlertTriangle />}
