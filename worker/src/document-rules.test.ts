@@ -137,3 +137,36 @@ test('analyzeByRules: documento comum não vira jurídico', () => {
   assert.equal(a.juridico.processo, '');
   assert.equal(a.pede_acao, false);
 });
+
+/** Texto que o Tesseract tirou de uma foto (de lado) de carta de citação do Eproc/TJRS, com a sujeira do OCR. */
+const CITACAO_FOTO_OCR = `Poder Judiciário
+Tribunal de Justiça do Estado do Rio Grande do Sul
+Vara Judicial da Comarca de Agudo ds E rr
+Rua Ramiro Barcelos, 234 - Bairro: Centro - CEP: 96540000 - Fone: 55 3029-9946 - Email: fragudovjudQtirs jus br
+USUCAPIÃO Nº 5000113-03.2018.8.21.0154/RS
+AUTOR: CONGREGACAO EVANGELICA LUTERANA MARTINHO LUTERO
+REU: PAULA CRISTINI KONRATH E OUTRO(S)
+Data: 06/11/2026
+CARTA AR DE CITAÇÃO - USUCAPIÃO
+E Fica CITADO(A) para oferecer contestação no processo acima referido, no PRAZO de 15 (QUINZE) DIAS, contados da
+. juntada do aviso de recebimento desta carta aos autos. Não havendo contestação, será considerado(a) revel e serão presumidas
+gs” verdadeiras as alegações de fato formuladas pela parte autora.
+Documento assinado eletronicamente por JULIANA GARCIA EINHARDT, em 171/2026, às 16:47:25 conforme art. 1º, III, 'b”, da Lei 11.419/2006.`;
+
+test('analyzeByRules: carta de citação lida de foto (OCR)', () => {
+  const a = analyzeByRules(CITACAO_FOTO_OCR, { ocr: true });
+  assert.equal(a.tipo, 'citacao');
+  assert.equal(a.acao, 'Apresentar contestação');
+  assert.equal(a.juridico.processo, '5000113-03.2018.8.21.0154');
+  assert.equal(a.juridico.orgao, 'Vara Judicial da Comarca de Agudo');
+  assert.equal(a.juridico.partes, 'CONGREGACAO EVANGELICA LUTERANA MARTINHO LUTERO x PAULA CRISTINI KONRATH E OUTRO(S)');
+  assert.deepEqual([a.juridico.prazo_dias, a.juridico.prazo_tipo, a.juridico.data_ciencia], [15, 'uteis', '']);
+  assert.match(a.resumo, /juntada do aviso de recebimento/);
+  assert.match(a.resumo, /OCR/);
+  // recebida em 08/12/2026: 15 dias úteis atravessando o recesso forense (20/12 a 20/01)
+  assert.equal(demandFor(a, ['citacao'], '2026-12-08')?.promisedAt, '2027-01-29T18:00:00-03:00');
+});
+
+test('findCourt: corta a sujeira do OCR no fim da linha, mantém conectores', () => {
+  assert.equal(analyzeByRules(`${INTIMACAO}`).juridico.orgao, '2ª Vara Cível do Foro Central da Comarca de São Paulo');
+});

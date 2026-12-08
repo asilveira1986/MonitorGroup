@@ -105,14 +105,20 @@ export function findHearing(t: string): string {
 /** Vara, juízo, juizado ou tribunal (do texto original, com acentos). */
 export function findCourt(text: string): string {
   const m = /\b(\d{1,3}ª\s+)?(Vara|Juizado|Juízo|Turma|Câmara)\b[^\n;]{3,80}/i.exec(text);
-  return m ? m[0].trim().replace(/[.,:\s]+$/, '').slice(0, 120) : '';
+  if (!m) return '';
+  // texto de OCR traz sujeira no fim da linha ("... Comarca de Agudo ds E rr"): corta na primeira dupla de palavras curtas
+  const words = m[0].trim().split(/\s+/);
+  const connector = /^(de|da|do|das|dos|e|ª|º)$/; // minúsculas: "E" solto é sujeira
+  const short = (w: string | undefined) => w !== undefined && w.length <= 2 && !connector.test(w);
+  const cut = words.findIndex((w, i) => short(w) && short(words[i + 1]));
+  return (cut > 0 ? words.slice(0, cut) : words).join(' ').replace(/[.,:\s]+$/, '').slice(0, 120);
 }
 
 /** Partes: "Autor: X" / "Réu: Y" (e equivalentes). */
 export function findParties(text: string): string {
   const pick = (labels: string) => new RegExp(String.raw`\b(?:${labels})\s*(?:\(a\)|\(s\))?\s*:\s*([^\n;]{3,80})`, 'i').exec(text)?.[1]?.trim() ?? '';
   const active = pick('Autor|Autora|Requerente|Exequente|Reclamante|Impetrante|Embargante|Apelante|Agravante');
-  const passive = pick('Réu|Ré|Requerido|Requerida|Executado|Executada|Reclamado|Reclamada|Impetrado|Embargado|Apelado|Agravado');
+  const passive = pick('Réu|Reu|Ré|Requerido|Requerida|Executado|Executada|Reclamado|Reclamada|Impetrado|Embargado|Apelado|Agravado');
   return active && passive ? `${active} x ${passive}` : active || passive;
 }
 
@@ -150,7 +156,7 @@ export function findAction(t: string, kind: DocumentKind, hasHearing: boolean, h
 const br = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 
 /** Analisa o texto de um documento só com regras. */
-export function analyzeByRules(rawText: string): DocumentAnalysis {
+export function analyzeByRules(rawText: string, opts: { ocr?: boolean } = {}): DocumentAnalysis {
   const text = rawText.slice(0, MAX_RULES_CHARS);
   const emptyLegal: DocumentAnalysis['juridico'] = { processo: '', orgao: '', partes: '', data_ciencia: '', prazo_dias: 0, prazo_tipo: 'nenhum', data_limite: '', audiencia: '' };
 
@@ -158,7 +164,7 @@ export function analyzeByRules(rawText: string): DocumentAnalysis {
     return {
       tipo: 'outro',
       titulo: 'Arquivo sem texto legível',
-      resumo: 'O arquivo não tem texto que possa ser lido sem IA (provavelmente é um documento escaneado ou uma foto). Abra o arquivo para conferir.',
+      resumo: 'Não foi possível ler o texto do arquivo (escaneado ou fotografado com pouca nitidez). Abra o arquivo para conferir.',
       campos: [],
       legivel: false,
       pede_acao: false,
@@ -203,7 +209,15 @@ export function analyzeByRules(rawText: string): DocumentAnalysis {
     .map(([nome, valor]) => ({ nome: nome as string, valor: valor as string }));
 
   // ação, prazo e audiência já aparecem em campos próprios (na conversa e na demanda): o resumo não repete
-  const resumo = [amount ? `Valor citado: ${amount}.` : '', 'Lido por regras (sem IA); confira o documento.'].filter(Boolean).join(' ');
+  // prazo que corre da juntada do AR / mandado: a data não está no documento, só no processo
+  const fromFiling = term && !juridico.data_ciencia && /contad[oa]s?\s+(a\s+partir\s+)?da[\s.,;]+juntada/.test(t);
+  const resumo = [
+    fromFiling ? 'O prazo conta da juntada do aviso de recebimento (ou do mandado) aos autos: confira essa data no processo.' : '',
+    amount ? `Valor citado: ${amount}.` : '',
+    opts.ocr ? 'Lido por regras a partir da imagem (OCR, sem IA); confira o documento.' : 'Lido por regras (sem IA); confira o documento.',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   // as regras nunca têm certeza total; sem tipo reconhecido é só um palpite
   const confianca: DocumentAnalysis['confianca'] = tipo === 'outro' || tipo === 'juridico_outro' ? 'baixa' : 'media';
