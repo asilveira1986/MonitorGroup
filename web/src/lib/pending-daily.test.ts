@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
-const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test', '0219_pending_daily_dedupe', '0220_pending_daily_groups_times', '0221_pending_daily_instance_internal', '0222_pending_daily_all_groups', '0223_pending_daily_groups_unique', '0224_pending_daily_options_fast']
+const MIGRATION = ['0216_pending_daily_summary', '0217_pending_daily_phones', '0218_pending_daily_test', '0219_pending_daily_dedupe', '0220_pending_daily_groups_times', '0221_pending_daily_instance_internal', '0222_pending_daily_all_groups', '0223_pending_daily_groups_unique', '0224_pending_daily_options_fast', '0229_pending_daily_groups_any_number']
   .map((f) => readFileSync(new URL(`../../../supabase/migrations/${f}.sql`, import.meta.url), 'utf8'))
   .join('\n');
 const CO = '00000000-0000-0000-0000-0000000000c1';
@@ -307,7 +307,7 @@ test('qualquer grupo escolhido recebe o resumo, interno ou não', async () => {
   );
 });
 
-test('número de envio: a equipe e os números saem por ele; os grupos são os dele', async () => {
+test('número de envio: a equipe e os números saem por ele; os grupos saem pelo número que participa deles', async () => {
   const db = await setup({ instanceId: I1, phones: ['11912345678'], groupIds: [G3] });
   assert.equal(await run(db), 4); // 2 pessoas + 1 número + 1 grupo
   const rows = (await db.query<{ user_id: string | null; phone: string | null; group_id: string | null; instance_id: string | null }>(
@@ -315,9 +315,19 @@ test('número de envio: a equipe e os números saem por ele; os grupos são os d
   )).rows;
   for (const r of rows.filter((r) => r.group_id === null)) assert.equal(r.instance_id, I1);
   assert.equal(rows.filter((r) => r.group_id === G3).length, 1);
-  // outro número escolhido: o G3 é do I1, então não entra
+  // outro número escolhido: o grupo G3 (do I1) entra do mesmo jeito, o worker envia pelo número dele (0229)
   const other = await setup({ instanceId: I2, groupIds: [G3], team: false });
-  assert.equal(await run(other), 0);
+  assert.equal(await run(other), 1);
+});
+
+test('mesmo grupo em dois números, sem o escolhido: fica a cópia de um número conectado', async () => {
+  const COPY = '00000000-0000-0000-0000-0000000000b8';
+  const db = await setup({ groupIds: [G3, COPY], team: false });
+  await db.query("update public.groups set jid = 'g3@g.us' where id = $1", [G3]);
+  await db.query(`insert into public.groups (id, company_id, jid, instance_id, name) values ($1, $2, 'g3@g.us', $3, 'Equipe')`, [COPY, CO, I2]);
+  await db.query("update public.whatsapp_instances set status = 'disconnected' where id = $1", [I1]);
+  assert.equal(await run(db), 1);
+  assert.equal((await db.query<{ group_id: string }>('select group_id from public.team_whatsapp_queue')).rows[0].group_id, COPY);
 });
 
 test('sem número escolhido, instance_id fica vazio (o primeiro conectado)', async () => {
