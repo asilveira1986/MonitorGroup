@@ -346,7 +346,8 @@ begin
   (218, 'Excluir conexão: cascata passa pela trava dos grupos (0227)', (select prosrc like '%exclusão em cascata (0227)%' from pg_proc where proname = 'guard_group_write' and pronamespace = 'public'::regnamespace)),
   (219, 'Isolamento por empresa: correções da auditoria (0228)', to_regprocedure('public.worker_status_view()') is not null),
   (220, 'Resumo diário: grupos de qualquer número (0229)', exists (select 1 from pg_proc where proname = 'pending_daily_targets' and pronamespace = 'public'::regnamespace and prosrc like '%i.status = ''connected''%')),
-  (221, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (221, 'Relatório de conversas privadas sem interação (0230)', to_regprocedure('public.private_idle_report(integer,integer)') is not null),
+  (222, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -355,7 +356,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225,0226,0227,0228,0229', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225,0226,0227,0228,0229,0230', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -29729,6 +29730,43 @@ notify pgrst, 'reload schema';
 $mig0229$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0230_private_idle_report.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0230', $mig0230$
+-- =====================================================================
+-- Relatório "Conversas privadas sem interação" (Gestão › Relatórios).
+--
+--  * private_idle_report(p_days): as conversas privadas em aberto (não finalizadas) cuja última mensagem,
+--    de qualquer lado, é mais antiga que p_days dias; a mais parada primeiro. Conversa nova sem mensagem
+--    conta pela data de criação.
+--  * Roda com as permissões de quem chama (sem SECURITY DEFINER): a RLS das conversas decide o que cada
+--    pessoa vê (as suas e as sem responsável; administradores veem todas).
+--  * last_from_me: quem falou por último (true = equipe, false = cliente).
+-- =====================================================================
+
+create or replace function public.private_idle_report(p_days int default 7, p_limit int default 2000)
+returns table (
+  id uuid, name text, phone text, jid text, instance_id uuid, assigned_to uuid,
+  last_at timestamptz, last_from_me boolean, last_preview text, tags uuid[], created_at timestamptz
+) language sql stable set search_path = public as $$
+  select c.id, c.name, c.phone, c.jid, c.instance_id, c.assigned_to,
+         coalesce(m.sent_at, c.last_message_at, c.created_at), m.from_me, c.last_message_preview, c.tags, c.created_at
+    from public.private_chats c
+    left join lateral (
+      select pm.sent_at, pm.from_me from public.private_messages pm where pm.chat_id = c.id order by pm.sent_at desc limit 1
+    ) m on true
+   where c.closed_at is null
+     and public.can_use_private_chats()
+     and coalesce(m.sent_at, c.last_message_at, c.created_at) < now() - make_interval(days => greatest(coalesce(p_days, 0), 0))
+   order by coalesce(m.sent_at, c.last_message_at, c.created_at), c.id
+   limit least(greatest(coalesce(p_limit, 2000), 1), 5000)
+$$;
+revoke all on function public.private_idle_report(int, int) from public, anon;
+grant execute on function public.private_idle_report(int, int) to authenticated;
+
+notify pgrst, 'reload schema';
+$mig0230$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -30019,6 +30057,7 @@ from (values
   (218, 'Excluir conexão: cascata passa pela trava dos grupos (0227)', (select prosrc like '%exclusão em cascata (0227)%' from pg_proc where proname = 'guard_group_write' and pronamespace = 'public'::regnamespace)),
   (219, 'Isolamento por empresa: correções da auditoria (0228)', to_regprocedure('public.worker_status_view()') is not null),
   (220, 'Resumo diário: grupos de qualquer número (0229)', exists (select 1 from pg_proc where proname = 'pending_daily_targets' and pronamespace = 'public'::regnamespace and prosrc like '%i.status = ''connected''%')),
-  (221, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (221, 'Relatório de conversas privadas sem interação (0230)', to_regprocedure('public.private_idle_report(integer,integer)') is not null),
+  (222, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

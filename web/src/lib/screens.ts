@@ -48,7 +48,7 @@ export const SCREENS: ScreenDef[] = [
   { href: '/private-panel', label: 'Painel de privadas', description: 'Cartões das conversas privadas, um por conversa em aberto. Liberado para todos; dá para bloquear pessoa a pessoa.', section: 'Conversas' },
   { href: '/contacts', label: 'Contatos', description: 'Agenda de contatos do WhatsApp.', section: 'Conversas' },
   { href: '/broadcasts', label: 'Disparos', description: 'Envios em massa.', section: 'Automações', locked: 'platform' },
-  { href: '/reports', label: 'Relatórios', description: 'Relatórios para imprimir ou exportar.', section: 'Gestão' },
+  { href: '/reports', label: 'Relatórios', description: 'Relatórios para imprimir ou exportar: indicadores, mensagens por período e conversas privadas sem interação.', section: 'Gestão' },
   { href: '/alerts', label: 'Alertas', description: 'Alertas gerados pelas regras.', section: 'Gestão' },
   { href: '/acompanhamento', label: 'Acompanhamento', description: 'Uso do sistema pelos usuários da empresa. Quem recebe não vê o histórico de atividades de cada pessoa.', section: 'Gestão', adminDefault: true },
   { href: '/platform', label: 'Empresas', description: 'Cadastro das empresas da plataforma.', section: 'Gestão', locked: 'platform' },
