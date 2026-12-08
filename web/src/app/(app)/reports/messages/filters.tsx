@@ -36,7 +36,7 @@ export function MessagesFilters({
   const presets = rangePresets(today);
 
   const go = (next: { from: string; to: string; origin?: string; group?: string }) => {
-    const q = new URLSearchParams({ from: next.from, to: next.to });
+    const q = new URLSearchParams({ from: next.from, to: next.to, aplicar: '1' });
     const o = next.origin ?? orig;
     if (o === 'privado') q.set('origem', 'privado');
     const g = next.group ?? grp;
