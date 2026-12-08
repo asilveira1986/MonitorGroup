@@ -549,3 +549,19 @@ test('reação da equipe (👍) à mensagem do cliente conta como resposta; rea�
   const promise = team('Vou verificar e te retorno.', 1);
   assert.equal(classifyFollowup([client('Preciso do extrato', 0), promise], { ...opts, teamReactions: [{ messageId: 'outra', at: 5 }] }).kind, 'promise');
 });
+
+test('equipe pediu e-mail e telefone e o cliente enviou os dados: pendente empresa, não cliente', () => {
+  const r = run([
+    team('Teria o e-mail e telefone para constar no contrato?', 0),
+    client('51 9249-6880', 1),
+    client('fone do cliente', 1),
+    client('alexandre@entercap.com.br', 30),
+    client('email de cadastro', 30),
+  ]);
+  assert.equal(r.status, 'company');
+});
+
+test('equipe pediu algo e o cliente só se desculpa: continua pendente cliente', () => {
+  const r = run([team('Pode me enviar o contrato?', 0), client('amanhã eu vejo isso', 5)]);
+  assert.equal(r.status, 'client');
+});
