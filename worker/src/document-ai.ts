@@ -31,7 +31,8 @@ import {
   type DocumentAnalysis,
   type StoredDocumentAnalysis,
 } from './document-ai-core.js';
-import { analyzeByRules, MAX_RULES_CHARS } from './document-rules.js';
+import { analyzeByRules, MAX_RULES_CHARS, MIN_TEXT_CHARS } from './document-rules.js';
+import { ocrImage, ocrPdf } from './ocr.js';
 import { Gate } from './gate.js';
 import { logger } from './logger.js';
 
@@ -95,18 +96,38 @@ export function documentAiActive(settings: AppSettings, messageType: string): bo
   return modeOf(s) === 'rules' || Boolean(process.env.ANTHROPIC_API_KEY);
 }
 
-/** Texto do arquivo, para o modo por regras: PDF (camada de texto) ou texto simples. null = formato sem texto (imagem...). */
-export async function fileText(buffer: Buffer, mime: string): Promise<string | null> {
+/** Fotos que o OCR lê. */
+const OCR_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
+/** Acima disso a foto não passa pelo OCR (fotos do WhatsApp têm bem menos). */
+const MAX_OCR_IMAGE_BYTES = 15 * 1024 * 1024;
+
+/**
+ * Texto do arquivo, para o modo por regras: PDF (camada de texto; escaneado → OCR das páginas), foto (OCR, 0228) ou texto
+ * simples. null = formato sem texto ou OCR indisponível. source diz de onde veio o texto.
+ */
+export async function fileText(buffer: Buffer, mime: string): Promise<{ text: string; source: 'text' | 'ocr' | 'photo' } | null> {
   const m = baseMime(mime);
-  if (m === 'text/plain' || m === 'text/csv') return buffer.toString('utf8').slice(0, MAX_RULES_CHARS);
+  if (m === 'text/plain' || m === 'text/csv') return { text: buffer.toString('utf8').slice(0, MAX_RULES_CHARS), source: 'text' };
+  if (OCR_IMAGE_MIMES.includes(m)) {
+    if (buffer.length > MAX_OCR_IMAGE_BYTES) return null;
+    const text = await ocrImage(buffer);
+    return text === null ? null : { text: text.slice(0, MAX_RULES_CHARS), source: 'photo' };
+  }
   if (m !== 'application/pdf' || buffer.length > MAX_PDF_BYTES) return null;
   const pdf = await getDocumentProxy(new Uint8Array(buffer));
+  let text: string;
   try {
-    const { text } = await extractText(pdf, { mergePages: true });
-    return (Array.isArray(text) ? text.join('\n') : text).slice(0, MAX_RULES_CHARS);
+    const out = await extractText(pdf, { mergePages: true });
+    text = (Array.isArray(out.text) ? out.text.join('\n') : out.text).slice(0, MAX_RULES_CHARS);
   } finally {
     void (pdf as unknown as { destroy?: () => Promise<void> }).destroy?.().catch(() => {});
   }
+  // PDF escaneado (sem camada de texto): tenta o OCR das páginas
+  if (text.replace(/\s+/g, '').length < MIN_TEXT_CHARS) {
+    const scanned = await ocrPdf(buffer);
+    if (scanned !== null) return { text: scanned.slice(0, MAX_RULES_CHARS), source: 'ocr' };
+  }
+  return { text, source: 'text' };
 }
 
 /** Modo IA: manda o arquivo para o Claude. null = sem resposta utilizável (limite, recusa, sem chave). */
@@ -158,9 +179,11 @@ export async function analyzeDocument(args: {
     const mode = modeOf(settings);
     let analysis: DocumentAnalysis | null;
     if (mode === 'rules') {
-      const text = await gate.run(() => fileText(args.buffer, args.mime));
-      if (text === null) return; // imagem ou formato sem texto: no modo por regras não há como ler
-      analysis = analyzeByRules(text);
+      const read = await gate.run(() => fileText(args.buffer, args.mime));
+      if (read === null) return; // formato sem texto ou OCR indisponível
+      analysis = analyzeByRules(read.text, { ocr: read.source !== 'text' });
+      // foto comum (paisagem, equipamento, print sem documento): nada a mostrar, para não encher a conversa de notas
+      if (read.source === 'photo' && (!analysis.legivel || analysis.tipo === 'outro' || analysis.tipo === 'foto')) return;
     } else {
       analysis = await analyzeWithAi(args, settings);
     }

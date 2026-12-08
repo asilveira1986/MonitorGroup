@@ -19,7 +19,7 @@ export type DocumentAiSummary = {
 
 const MESSAGE_TYPES = [
   { key: 'document', label: 'Documentos (PDF, texto, CSV)' },
-  { key: 'image', label: 'Fotos' },
+  { key: 'image', label: 'Fotos de documentos' },
 ];
 const ALERT_OPTIONS = [
   ...Object.entries(DOCUMENT_KIND_LABEL)
@@ -38,7 +38,7 @@ const MODES: { key: 'rules' | 'ai'; label: string; text: string }[] = [
   {
     key: 'rules',
     label: 'Só regras (sem IA)',
-    text: 'Sem custo. Lê o texto de PDFs (intimações do PJe, e-SAJ, Eproc, DJE), .txt e .csv e procura processo, prazo, datas, audiência e a providência. Não lê fotos nem PDF escaneado.',
+    text: 'Sem custo. Lê o texto de PDFs (intimações do PJe, e-SAJ, Eproc, DJE), .txt e .csv e, por OCR, fotos e PDFs escaneados; procura processo, prazo, datas, audiência e a providência.',
   },
   {
     key: 'ai',
@@ -131,13 +131,15 @@ export function DocumentAiSettings({ settings, summary, disabled }: { settings: 
             ))}
           </div>
         </div>
-        {mode === 'ai' && (
-          <div className="py-3">
-            <p className="text-sm font-medium">O que analisar</p>
-            <p className="mt-0.5 text-xs text-ink-2">Fotos são muitas e cada uma conta como uma análise; ligue se os clientes costumam fotografar documentos.</p>
-            <Chips options={MESSAGE_TYPES} selected={types} onToggle={(k) => setTypes((t) => toggle(t, k))} disabled={lock} />
-          </div>
-        )}
+        <div className="py-3">
+          <p className="text-sm font-medium">O que analisar</p>
+          <p className="mt-0.5 text-xs text-ink-2">
+            {mode === 'ai'
+              ? 'Fotos são muitas e cada uma conta como uma análise; ligue se os clientes costumam fotografar documentos.'
+              : 'Fotos passam pelo OCR (leitura do texto da imagem, inclusive foto de lado); só aparecem na conversa quando são um documento reconhecido. Precisa de "Imagens" marcado em WhatsApp › Conexão e arquivos.'}
+          </p>
+          <Chips options={MESSAGE_TYPES} selected={types} onToggle={(k) => setTypes((t) => toggle(t, k))} disabled={lock} />
+        </div>
         <div className="py-3">
           <p className="inline-flex items-center gap-1.5 text-sm font-medium">
             <BellRing className="h-4 w-4 text-muted" aria-hidden /> Abrir alerta quando chegar
