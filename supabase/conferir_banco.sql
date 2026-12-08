@@ -283,6 +283,7 @@ from (values
   (219, 'Isolamento por empresa: correções da auditoria (0228)', to_regprocedure('public.worker_status_view()') is not null),
   (220, 'Resumo diário: grupos de qualquer número (0229)', exists (select 1 from pg_proc where proname = 'pending_daily_targets' and pronamespace = 'public'::regnamespace and prosrc like '%i.status = ''connected''%')),
   (221, 'Relatório de conversas privadas sem interação (0230)', to_regprocedure('public.private_idle_report(integer,integer)') is not null),
-  (222, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (222, 'Mensagem do cliente apagada não deixa o grupo pendente (0231)', exists (select 1 from pg_trigger where tgname = 'messages_deleted_rebuild' and not tgisinternal)),
+  (223, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
