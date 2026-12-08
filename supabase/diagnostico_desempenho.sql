@@ -62,12 +62,9 @@ select round(100.0 * sum(heap_blks_hit) / nullif(sum(heap_blks_hit) + sum(heap_b
        (select round(100.0 * sum(idx_blks_hit) / nullif(sum(idx_blks_hit) + sum(idx_blks_read), 0), 2) from pg_statio_user_indexes) as cache_indices_pct
 from pg_statio_user_tables;
 
--- 8) filas e tabelas de apoio que podem estar acumulando
+-- 8) filas e tabelas de apoio que podem estar acumulando (contagem exata só das filas; o resto é estimativa, para não pesar)
 select 'team_whatsapp_queue pendentes' as item, count(*) from public.team_whatsapp_queue where status = 'pending'
 union all select 'outgoing_messages pendentes', count(*) from public.outgoing_messages where status in ('pending', 'sending')
-union all select 'push_events', count(*) from public.push_events
-union all select 'broadcast_trigger_log', count(*) from public.broadcast_trigger_log
-union all select 'realtime_client_log', count(*) from public.realtime_client_log
-union all select 'messages', count(*) from public.messages
-union all select 'private_messages', count(*) from public.private_messages
-union all select 'group_events', count(*) from public.group_events;
+union all select 'estimativa de linhas em ' || c.relname, c.reltuples::bigint
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace and n.nspname = 'public'
+ where c.relname in ('push_events', 'broadcast_trigger_log', 'realtime_client_log', 'messages', 'private_messages', 'group_events');
