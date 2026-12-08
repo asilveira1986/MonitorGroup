@@ -1,6 +1,5 @@
-import { AlertTriangle, ArrowLeft } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { Card, EmptyState, PageHeader } from '@/components/ui';
 import { appSettings } from '@/lib/app-settings';
 import { requireMenu } from '@/lib/auth';
@@ -8,6 +7,7 @@ import { addDays, midnightInTz, todayYmd } from '@/lib/indicator-filters';
 import { daysInRange, parseRange } from '@/lib/messages-range';
 import { bucketFor, buildSeries, type PeriodRow } from '@/lib/messages-series';
 import { createClient } from '@/lib/supabase/server';
+import { ReportTabs } from '../tabs';
 import { MessagesFilters } from './filters';
 import { MessagesView } from './messages-view';
 
@@ -65,15 +65,8 @@ export default async function MessagesByPeriodPage({ searchParams }: PageProps<'
       <PageHeader
         title="Mensagens por período"
         description="Quantas mensagens foram recebidas (clientes) e enviadas (equipe) no intervalo que você escolher."
-        action={
-          <Link
-            href="/reports"
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-sm text-ink-2 hover:bg-surface-2 hover:text-ink print:hidden"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden /> Relatórios
-          </Link>
-        }
       />
+      <ReportTabs active="/reports/messages" privateAllowed={Boolean(privateAllowed)} />
       <div className="space-y-4">
         <MessagesFilters
           from={range.from}
