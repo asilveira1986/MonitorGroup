@@ -144,10 +144,10 @@ export async function saveDemandNotice(values: { kind?: keyof typeof NOTICE_COLU
       instanceId = inst.id as string;
     }
     extra.pending_daily_whats_instance_id = instanceId;
-    // grupos de destino: grupos da empresa (0222), e do número escolhido quando há um
+    // grupos de destino: qualquer grupo da empresa, de qualquer número conectado (0229)
     const { data: options } = await supabase.rpc('pending_daily_group_options');
     const allowed = new Set(
-      ((options ?? []) as { id: string; instance_id: string | null }[]).filter((g) => !instanceId || g.instance_id === instanceId).map((g) => g.id),
+      ((options ?? []) as { id: string }[]).map((g) => g.id),
     );
     extra.pending_daily_whats_group_ids = [...new Set(values.groupIds ?? [])].filter((id) => allowed.has(id));
   }

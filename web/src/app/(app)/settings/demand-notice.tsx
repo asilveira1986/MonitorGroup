@@ -127,9 +127,10 @@ export function DemandNotice({
   const [selGroups, setSelGroups] = useState<string[]>(groupIds ?? []);
   const [groupFilter, setGroupFilter] = useState('');
   const [selInstance, setSelInstance] = useState<string>(instanceId ?? '');
-  // os grupos do número escolhido, cada grupo do WhatsApp uma vez só (cópias em números diferentes têm o mesmo jid)
+  // todos os grupos, de qualquer número (cada um recebe pelo número que participa dele); cada grupo do WhatsApp uma vez só (cópias em números diferentes têm o mesmo jid)
   const connected = new Set((instances ?? []).filter((i) => i.status === 'connected').map((i) => i.id));
-  const eligible = uniqueGroups((groups ?? []).filter((g) => !selInstance || g.instance_id === selInstance), selGroups, connected);
+  const eligible = uniqueGroups(groups ?? [], selGroups, selInstance ? new Set([...connected, selInstance]) : connected);
+  const instanceName = new Map((instances ?? []).map((i) => [i.id, i.name]));
   const [phoneList, setPhoneList] = useState(phones ?? '');
   const [toTeam, setToTeam] = useState(team ?? true);
   const [pending, start] = useTransition();
@@ -245,7 +246,7 @@ export function DemandNotice({
                 ))}
               </select>
               <p className="mt-1 text-[9px] text-muted">
-                Vale para a equipe e para os números digitados. Se o número escolhido estiver desconectado, o resumo não é enviado. Os grupos abaixo são os desse número.
+                Vale para a equipe e para os números digitados. Se o número escolhido estiver desconectado, o resumo não é enviado. Os grupos abaixo, de qualquer número e setor, recebem pelo número que participa de cada um.
               </p>
             </div>
             <div>
@@ -279,9 +280,10 @@ export function DemandNotice({
                       />
                       <span className="truncate">{g.name}</span>
                       {g.internal && <span className="shrink-0 rounded-md bg-surface-2 px-1.5 text-[9px] text-muted">interno</span>}
+                      {instanceName.get(g.instance_id ?? '') && <span className="shrink-0 text-[9px] text-muted">{instanceName.get(g.instance_id ?? '')}</span>}
                     </label>
                   ))}
-                {eligible.length === 0 && <p className="text-xs text-muted">Nenhum grupo{selInstance ? ' neste número' : ''}.</p>}
+                {eligible.length === 0 && <p className="text-xs text-muted">Nenhum grupo.</p>}
                 {eligible.length > 0 && !eligible.some((g) => selGroups.includes(g.id) || matchesSearch(g.name, groupFilter)) && (
                   <p className="text-xs text-muted">Nenhum grupo encontrado para “{groupFilter}”.</p>
                 )}
