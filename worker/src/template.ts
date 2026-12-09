@@ -156,3 +156,20 @@ export function templateText(content: proto.IMessage | null | undefined): string
   }
   return text || null;
 }
+
+/** Tipos gravados quando a mensagem interativa chegou sem texto legível (`type` sem o sufixo "Message"). */
+export const UNREAD_TEMPLATE_LABELS = [...TEMPLATE_TYPES].map((t) => t.replace(/Message$/, ''));
+
+/**
+ * O conteúdo bruto de uma mensagem de template/interativa (JSON), para guardar e reler depois se o formato
+ * for melhorado. Dados binários (miniaturas) ficam de fora. null se não for uma dessas mensagens.
+ */
+export function templateRaw(content: proto.IMessage | null | undefined): Record<string, unknown> | null {
+  if (!content) return null;
+  const type = [...TEMPLATE_TYPES].find((t) => (content as Record<string, unknown>)[t]);
+  if (!type) return null;
+  const json = JSON.stringify({ [type]: (content as Record<string, unknown>)[type] }, (_k, v: unknown) =>
+    v instanceof Uint8Array || (v && typeof v === 'object' && (v as { type?: string }).type === 'Buffer') ? undefined : v,
+  );
+  return json.length > 200_000 ? null : (JSON.parse(json) as Record<string, unknown>);
+}

@@ -285,7 +285,9 @@ CHECKS=$(cat <<'SQL'
   (220, 'Resumo diário: grupos de qualquer número (0229)', exists (select 1 from pg_proc where proname = 'pending_daily_targets' and pronamespace = 'public'::regnamespace and prosrc like '%i.status = ''connected''%')),
   (221, 'Relatório de conversas privadas sem interação (0230)', to_regprocedure('public.private_idle_report(integer,integer)') is not null),
   (222, 'Mensagem do cliente apagada não deixa o grupo pendente (0231)', exists (select 1 from pg_trigger where tgname = 'messages_deleted_rebuild' and not tgisinternal)),
-  (223, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (223, 'Conteúdo bruto das mensagens interativas (0232)', exists (select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'private_messages' and column_name = 'raw_content')),
+  (224, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 SQL
 )
 VERSIONS=$(ls migrations | grep -E '^0[0-9]{3}_' | grep -v '^0001_' | cut -c1-4 | paste -sd, -)

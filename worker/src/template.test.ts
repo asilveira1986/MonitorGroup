@@ -90,3 +90,10 @@ test('Pix enviado como botão interativo mostra favorecido, chave e valor', () =
   assert.match(r?.body ?? '', /Chave \(CPF\): 12345678900/);
   assert.match(r?.body ?? '', /Valor: R\$\s?150,50/);
 });
+
+test('templateRaw guarda o conteúdo da mensagem interativa e ignora as demais', async () => {
+  const { templateRaw } = await import('./template.js');
+  const raw = templateRaw({ interactiveMessage: { body: { text: 'oi' }, nativeFlowMessage: { buttons: [{ name: 'payment_info', buttonParamsJson: '{}' }] } } });
+  assert.deepEqual(raw, { interactiveMessage: { body: { text: 'oi' }, nativeFlowMessage: { buttons: [{ name: 'payment_info', buttonParamsJson: '{}' }] } } });
+  assert.equal(templateRaw({ conversation: 'oi' }), null);
+});
