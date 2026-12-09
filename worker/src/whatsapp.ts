@@ -9,6 +9,7 @@ import makeWASocket, {
   isJidGroup,
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
+  normalizeMessageContent,
   proto,
   type AnyMessageContent,
   type BinaryNode,
@@ -39,6 +40,7 @@ import { JidCache, needsRedelivery, REDELIVER_DAYS, resolveDestination } from '.
 import { ALL_STAGES, DelayStats, realtimeRetryMs, SerialRunner, STAGE_OF_TABLE, STALE_PENDING_MS, WantedStages, wakeFromBroadcast, type OutboxStage } from './outbox-fast.js';
 import { audioContent } from './audio.js';
 import { chooseProfile, isPaired, type MonitorCreds } from './connection-profile.js';
+import { templateRaw, UNREAD_TEMPLATE_LABELS } from './template.js';
 import { runHistoryRecovery, type Cursor, type Page, type RecoveryResult } from './history-recovery.js';
 import { buildParticipantEvent, type KnownMember } from './group-events.js';
 import { isInformational } from './informational.js';
@@ -198,6 +200,36 @@ function recalcSenders(companyId: string) {
 
 const baileysLogger = logger.child({ module: 'baileys' });
 baileysLogger.level = process.env.BAILEYS_LOG_LEVEL ?? 'warn';
+
+/**
+ * Mensagem interativa (Pix, botões, lista, template): guarda o conteúdo bruto (0232) e, se a mensagem já estava gravada
+ * sem texto (formato que antes não era lido), preenche o texto agora, sem mexer no que já tinha texto.
+ */
+async function syncTemplateMessage(
+  table: 'messages' | 'private_messages',
+  match: Record<string, string>,
+  message: proto.IMessage | null | undefined,
+  content: { type: string; body: string | null },
+  inserted: boolean,
+): Promise<boolean> {
+  const content0 = normalizeMessageContent(message);
+  const raw = templateRaw(content0);
+  if (!raw) return false;
+  let filled = false;
+  if (!inserted && content.body) {
+    const { data } = await db
+      .from(table)
+      .update({ body: content.body, message_type: content.type })
+      .match(match)
+      .is('body', null)
+      .in('message_type', UNREAD_TEMPLATE_LABELS)
+      .select('id');
+    filled = Boolean(data?.length);
+  }
+  // a coluna só existe depois do script 0232: sem ela, o erro é ignorado
+  await db.from(table).update({ raw_content: raw }).match(match).then(() => {}, () => {});
+  return filled;
+}
 
 export class WhatsAppManager {
   private sessions = new Map<string, Session>();
@@ -1814,6 +1846,12 @@ export class WhatsAppManager {
     ) as { inserted: boolean; message_id?: string; stale?: boolean; ignored?: boolean; untracked?: boolean };
     // o banco também diz se o grupo estava desligado (fonte final: a linha travada no momento da gravação)
     tracked = tracked && !result.untracked;
+    // mensagem interativa (Pix, botões...): guarda o conteúdo bruto e completa o texto de uma já gravada sem ele
+    if (msg.key.id) {
+      await syncTemplateMessage('messages', { group_id: group.id, wa_message_id: msg.key.id }, msg.message, content, Boolean(result.inserted)).catch(
+        (err) => logger.warn({ err }, 'falha ao guardar o conteúdo da mensagem interativa'),
+      );
+    }
     // quanto a mensagem demorou do envio no WhatsApp até ficar gravada (só as ao vivo): acima de 5 s vai para o log, com a
     // espera na fila da conexão e o que fez a gravação demorar
     if (result.inserted && upsertType === 'notify') {
@@ -2685,6 +2723,18 @@ export class WhatsAppManager {
       p_count_unread: !fromHistory,
     });
     if (error) logger.warn({ err: error.message }, 'não foi possível guardar a mensagem privada');
+    {
+      const r1 = ingested as { inserted?: boolean; chat_id?: string } | null;
+      if (r1?.chat_id) {
+        const filled = await syncTemplateMessage('private_messages', { chat_id: r1.chat_id, wa_message_id: msg.key.id }, msg.message, content, Boolean(r1.inserted)).catch(
+          (err) => {
+            logger.warn({ err }, 'falha ao guardar o conteúdo da mensagem interativa');
+            return false;
+          },
+        );
+        if (filled) await db.rpc('refresh_private_chat_preview', { p_chat_id: r1.chat_id }).then(() => {}, () => {});
+      }
+    }
     // mensagem do cliente que não pede resposta ("bom dia", "ok", "vou verificar", 👍): fora das pendências do painel (0185)
     {
       const r0 = ingested as { inserted?: boolean; message_id?: string } | null;
