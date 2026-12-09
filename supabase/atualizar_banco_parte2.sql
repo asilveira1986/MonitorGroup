@@ -353,7 +353,8 @@ begin
       where table_schema = 'public' and table_name = 'private_messages' and column_name = 'raw_content')),
   (224, 'Permissão para marcar como respondida e não pendente (0233)', to_regprocedure('public.has_action_access(text)') is not null),
   (225, 'Importar contatos e filtro por número (0234)', to_regclass('public.contact_imports') is not null),
-  (226, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (226, 'Importar contatos mais rápido (0235)', to_regclass('public.private_chats_company_phone_key_idx') is not null),
+  (227, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -362,7 +363,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225,0226,0227,0228,0229,0230,0231,0232,0233,0234', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225,0226,0227,0228,0229,0230,0231,0232,0233,0234,0235', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -13936,6 +13937,178 @@ notify pgrst, 'reload schema';
 $mig0234$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0235_contact_import_speed.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0235', $mig0235$
+-- =====================================================================
+-- 0235: importar contatos mais rápido
+--
+-- A importação de 200 linhas por vez estourava o tempo do banco ("statement timeout"): para cada linha, o banco varria todas as
+-- conversas privadas para acertar o nome do contato, sem índice. Agora:
+--  * índices para achar a conversa pelo telefone e o contato pelo e-mail;
+--  * o nome e as etiquetas das conversas são acertados uma vez por lote, e não a cada linha;
+--  * a função tem prazo próprio maior.
+-- =====================================================================
+
+create index if not exists private_chats_company_phone_key_idx on public.private_chats (company_id, public.phone_key(phone)) where phone is not null;
+create index if not exists contacts_company_email_idx on public.contacts (company_id, lower(email)) where email is not null;
+
+create or replace function public.import_contacts_chunk(p_import_id uuid, p_rows jsonb)
+returns jsonb language plpgsql security definer set search_path = public set statement_timeout = '120s' as $$
+declare
+  v_company uuid := public.current_company_id();
+  v_imp public.contact_imports%rowtype;
+  r jsonb;
+  v_line int;
+  v_name text;
+  v_phone text;
+  v_email text;
+  v_org text;
+  v_notes text;
+  v_tags uuid[];
+  v_tag text;
+  v_tag_id uuid;
+  k public.contacts%rowtype;
+  v_new_tags uuid[];
+  v_changed boolean;
+  v_created int := 0;
+  v_updated int := 0;
+  v_unchanged int := 0;
+  v_skipped int := 0;
+  v_errors jsonb := '[]';
+  v_touched uuid[] := '{}';
+begin
+  if not public.can_use_private_chats() then
+    raise exception 'Os contatos não estão liberados para você nesta empresa.' using errcode = '42501';
+  end if;
+  select * into v_imp from public.contact_imports where id = p_import_id and company_id = v_company;
+  if not found then
+    raise exception 'Importação não encontrada.';
+  end if;
+  if jsonb_typeof(coalesce(p_rows, '[]')) <> 'array' then
+    raise exception 'Linhas inválidas.';
+  end if;
+
+  for r in select * from jsonb_array_elements(coalesce(p_rows, '[]')) loop
+    v_line := coalesce((r ->> 'line')::int, 0);
+    begin
+      v_name := left(nullif(btrim(coalesce(r ->> 'name', '')), ''), 120);
+      v_phone := public.br_phone(r ->> 'phone');
+      v_email := nullif(lower(btrim(coalesce(r ->> 'email', ''))), '');
+      if v_email is not null and v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+        v_email := null;
+      end if;
+      v_email := left(v_email, 200);
+      v_org := left(nullif(btrim(coalesce(r ->> 'organization', '')), ''), 120);
+      v_notes := left(nullif(btrim(coalesce(r ->> 'notes', '')), ''), 2000);
+
+      if v_phone is not null and (length(v_phone) < 12 or length(v_phone) > 15) then
+        v_skipped := v_skipped + 1;
+        v_errors := v_errors || jsonb_build_object('line', v_line, 'reason', 'Telefone inválido: ' || coalesce(r ->> 'phone', ''));
+        continue;
+      end if;
+      if v_phone is null and v_email is null then
+        v_skipped := v_skipped + 1;
+        v_errors := v_errors || jsonb_build_object('line', v_line, 'reason', 'Sem telefone nem e-mail');
+        continue;
+      end if;
+
+      -- etiquetas pelo nome (as que não existem são criadas)
+      v_tags := '{}';
+      if jsonb_typeof(r -> 'tags') = 'array' then
+        for v_tag in select btrim(t) from jsonb_array_elements_text(r -> 'tags') t loop
+          continue when v_tag = '';
+          select id into v_tag_id from public.customer_tags where company_id = v_company and lower(name) = lower(left(v_tag, 40));
+          if v_tag_id is null then
+            insert into public.customer_tags (company_id, name, color, created_by) values (v_company, left(v_tag, 40), 'blue', auth.uid())
+            on conflict (company_id, name) do nothing;
+            select id into v_tag_id from public.customer_tags where company_id = v_company and lower(name) = lower(left(v_tag, 40));
+          end if;
+          if v_tag_id is not null and not (v_tag_id = any(v_tags)) then
+            v_tags := v_tags || v_tag_id;
+          end if;
+        end loop;
+      end if;
+
+      -- o contato que já existe: o mesmo telefone (com ou sem o 9) ou, sem telefone, o mesmo e-mail
+      k := null;
+      if v_phone is not null then
+        select * into k from public.contacts where company_id = v_company and public.phone_key(phone) = public.phone_key(v_phone);
+      else
+        select * into k from public.contacts where company_id = v_company and lower(email) = v_email order by created_at limit 1;
+      end if;
+
+      if k.id is null then
+        insert into public.contacts (company_id, name, phone, email, organization, notes, tags, instance_id, created_by)
+        values (v_company, coalesce(v_name, v_phone, v_email), v_phone, v_email, v_org, v_notes, v_tags, v_imp.instance_id, auth.uid())
+        returning * into k;
+        v_created := v_created + 1;
+        v_changed := true;
+      else
+        -- só completa o que faltava; o que já está cadastrado não é trocado
+        v_new_tags := coalesce((select array_agg(distinct x) from unnest(k.tags || v_tags) x), '{}');
+        v_changed := (nullif(btrim(coalesce(k.email, '')), '') is null and v_email is not null)
+                  or (nullif(btrim(coalesce(k.organization, '')), '') is null and v_org is not null)
+                  or (nullif(btrim(coalesce(k.notes, '')), '') is null and v_notes is not null)
+                  or (k.phone is null and v_phone is not null)
+                  or (k.instance_id is null and v_imp.instance_id is not null)
+                  or (v_new_tags is distinct from coalesce(k.tags, '{}') and cardinality(v_new_tags) > cardinality(coalesce(k.tags, '{}')));
+        if v_changed then
+          update public.contacts c
+             set email = coalesce(nullif(btrim(coalesce(c.email, '')), ''), v_email),
+                 organization = coalesce(nullif(btrim(coalesce(c.organization, '')), ''), v_org),
+                 notes = coalesce(nullif(btrim(coalesce(c.notes, '')), ''), v_notes),
+                 phone = case when c.phone is null and v_phone is not null
+                               and not exists (select 1 from public.contacts o where o.company_id = v_company and o.id <> c.id and public.phone_key(o.phone) = public.phone_key(v_phone))
+                              then v_phone else c.phone end,
+                 instance_id = coalesce(c.instance_id, v_imp.instance_id),
+                 tags = v_new_tags,
+                 updated_at = now()
+           where c.id = k.id
+          returning * into k;
+          v_updated := v_updated + 1;
+        else
+          v_unchanged := v_unchanged + 1;
+        end if;
+      end if;
+
+      if v_changed and k.phone is not null then
+        v_touched := v_touched || k.id;
+      end if;
+    exception when others then
+      v_skipped := v_skipped + 1;
+      v_errors := v_errors || jsonb_build_object('line', v_line, 'reason', left(sqlerrm, 160));
+    end;
+  end loop;
+
+  -- conversas com o mesmo número: o nome e as etiquetas do contato (uma passada só para o lote inteiro)
+  if cardinality(v_touched) > 0 then
+    update public.private_chats c
+       set name = left(x.name, 120), tags = x.tags
+      from public.contacts x
+     where x.id = any(v_touched) and c.company_id = v_company and c.phone is not null
+       and public.phone_key(c.phone) = public.phone_key(x.phone)
+       and (c.name is distinct from left(x.name, 120) or c.tags is distinct from x.tags);
+  end if;
+
+  update public.contact_imports
+     set processed = processed + jsonb_array_length(p_rows),
+         created = created + v_created, updated = updated + v_updated,
+         unchanged = unchanged + v_unchanged, skipped = skipped + v_skipped,
+         errors = (select coalesce(jsonb_agg(e), '[]') from (select e from jsonb_array_elements(errors || v_errors) e limit 100) x)
+   where id = p_import_id
+  returning * into v_imp;
+  return jsonb_build_object('processed', v_imp.processed, 'created', v_imp.created, 'updated', v_imp.updated,
+                            'unchanged', v_imp.unchanged, 'skipped', v_imp.skipped);
+end;
+$$;
+
+revoke all on function public.import_contacts_chunk(uuid, jsonb) from public, anon;
+grant execute on function public.import_contacts_chunk(uuid, jsonb) to authenticated;
+
+notify pgrst, 'reload schema';
+$mig0235$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -14232,6 +14405,7 @@ from (values
       where table_schema = 'public' and table_name = 'private_messages' and column_name = 'raw_content')),
   (224, 'Permissão para marcar como respondida e não pendente (0233)', to_regprocedure('public.has_action_access(text)') is not null),
   (225, 'Importar contatos e filtro por número (0234)', to_regclass('public.contact_imports') is not null),
-  (226, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (226, 'Importar contatos mais rápido (0235)', to_regclass('public.private_chats_company_phone_key_idx') is not null),
+  (227, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

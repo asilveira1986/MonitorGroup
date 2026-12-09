@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
-const mig = readFileSync(new URL('../../../supabase/migrations/0234_contact_import.sql', import.meta.url), 'utf8');
+const read = (n: string) => readFileSync(new URL(`../../../supabase/migrations/${n}`, import.meta.url), 'utf8');
 const CO = '00000000-0000-0000-0000-0000000000c1';
 const ANA = '00000000-0000-0000-0000-0000000000a1';
 const INST = '00000000-0000-0000-0000-0000000000e1';
@@ -30,7 +30,8 @@ async function setup() {
     insert into public.profiles values ('${ANA}');
     insert into public.whatsapp_instances values ('${INST}', '${CO}', 'Comercial');
   `);
-  await db.exec(mig);
+  await db.exec(read('0234_contact_import.sql'));
+  await db.exec(read('0235_contact_import_speed.sql'));
   return db;
 }
 
@@ -87,4 +88,13 @@ test('linhas com erro entram no relatório da importação', async () => {
   const imp = (await db.query<{ skipped: number; errors: { line: number; reason: string }[] }>(`select skipped, errors from public.contact_imports where id = $1`, [id])).rows[0];
   assert.equal(imp.skipped, 2);
   assert.deepEqual(imp.errors.map((e) => e.line), [2, 3]);
+});
+
+test('o nome e as etiquetas das conversas do mesmo número são acertados no lote', async () => {
+  const db = await setup();
+  await db.exec(`insert into public.private_chats (company_id, phone, name) values ('${CO}', '5582966660004', 'sem nome'), ('${CO}', '5582955550005', 'outro')`);
+  const id = (await db.query<{ id: string }>(`select public.start_contact_import('c.csv', null, 1) as id`)).rows[0].id;
+  await db.query(`select public.import_contacts_chunk($1, $2::jsonb)`, [id, rows([{ line: 2, name: 'Diego', phone: '82 96666-0004', tags: ['VIP'] }])]);
+  const chats = (await db.query<{ phone: string; name: string; n: number }>(`select phone, name, cardinality(tags) as n from public.private_chats order by phone`)).rows;
+  assert.deepEqual(chats, [{ phone: '5582955550005', name: 'outro', n: 0 }, { phone: '5582966660004', name: 'Diego', n: 1 }]);
 });
