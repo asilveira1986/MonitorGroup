@@ -287,7 +287,8 @@ CHECKS=$(cat <<'SQL'
   (222, 'Mensagem do cliente apagada não deixa o grupo pendente (0231)', exists (select 1 from pg_trigger where tgname = 'messages_deleted_rebuild' and not tgisinternal)),
   (223, 'Conteúdo bruto das mensagens interativas (0232)', exists (select 1 from information_schema.columns
       where table_schema = 'public' and table_name = 'private_messages' and column_name = 'raw_content')),
-  (224, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (224, 'Permissão para marcar como respondida e não pendente (0233)', to_regprocedure('public.has_action_access(text)') is not null),
+  (225, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 SQL
 )
 VERSIONS=$(ls migrations | grep -E '^0[0-9]{3}_' | grep -v '^0001_' | cut -c1-4 | paste -sd, -)

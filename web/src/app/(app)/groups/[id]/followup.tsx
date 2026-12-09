@@ -18,12 +18,15 @@ export function FollowupBar({
   groupId,
   info,
   canEdit,
+  canDismiss,
   timeZone,
   messageAt,
 }: {
   groupId: string;
   info: FollowupInfo;
   canEdit: boolean;
+  /** "Não está pendente": só administradores ou quem recebeu a liberação (0233) */
+  canDismiss: boolean;
   timeZone?: string;
   /** quando a mensagem do trecho foi enviada (a pendência pode ter começado antes, numa mensagem mais antiga) */
   messageAt?: string | null;
@@ -137,7 +140,7 @@ export function FollowupBar({
           {reanalyzing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />} Reanalisar
         </button>
       )}
-      {canEdit && (
+      {canEdit && canDismiss && (
         <button
           type="button"
           onClick={() => void dismiss()}

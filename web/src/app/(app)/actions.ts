@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { canDoAction } from '@/lib/action-access';
 import { requireAdmin, requireProfile } from '@/lib/auth';
 import type { DetailsData } from '@/lib/indicators';
 import { dbResult as fail, type ActionResult as Result } from '@/lib/action-result';
@@ -10,7 +11,8 @@ import type { OutgoingMessage } from '@/lib/types';
 
 
 export async function markGroupAnswered(groupId: string): Promise<Result> {
-  await requireProfile();
+  const me = await requireProfile();
+  if (!canDoAction(me, 'mark_answered')) return { ok: false, error: 'Você não tem permissão para marcar como respondida. Peça a um administrador.' };
   const supabase = await createClient();
   const { error } = await supabase.rpc('mark_group_answered', { p_group_id: groupId });
   revalidatePath('/', 'layout');

@@ -9,6 +9,7 @@ import { requireProfile } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import type { Group, Message, OutgoingMessage } from '@/lib/types';
 import { markGroupAnswered } from '../../actions';
+import { canDoAction } from '@/lib/action-access';
 import { LiveMessages, MonitorToggle, ResponsiblesSelect, SectorSelect } from '../group-controls';
 import { GroupMembers, type GroupMember } from './members';
 import { GroupTitleRow } from './group-stats';
@@ -113,6 +114,9 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
   const sla = (g.sla_minutes ?? settings?.default_sla_minutes ?? 30) * 60;
   const canReplyRole = settings?.reply_allowed !== 'admin' || profile.role === 'admin';
   const viewer = profile.role === 'viewer';
+  // "Marcar como respondida" e "Não está pendente": só administradores, ou quem recebeu a liberação (0233)
+  const canMarkAnswered = canDoAction(profile, 'mark_answered');
+  const canDismissPending = canDoAction(profile, 'not_pending');
   // a lista de grupos e o monitoramento são só dos administradores
   const isAdminUser = profile.role === 'admin' || profile.platform_admin;
   // cópias deste grupo em outros números conectados (outros setores), para o "Sincronizar setores" (0166)
@@ -252,7 +256,7 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
                   </span>
                 </p>
                 {/* só quem pode alterar dados e tratar alertas do setor do grupo (o banco recusa os demais) */}
-                {canAlertsHere !== false && (
+                {canAlertsHere !== false && canMarkAnswered && (
                   <ActionButton action={markGroupAnswered.bind(null, g.id)} success="Marcada como respondida">
                     <CheckCheck className="h-3.5 w-3.5" /> Marcar como respondida
                   </ActionButton>
@@ -297,7 +301,7 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
             </span>
           </p>
           {/* só quem pode alterar dados e tratar alertas do setor do grupo (o banco recusa os demais) */}
-          {!viewer && canAlertsHere !== false && (
+          {!viewer && canAlertsHere !== false && canMarkAnswered && (
             <ActionButton action={markGroupAnswered.bind(null, g.id)} success="Marcada como respondida">
               <CheckCheck className="h-3.5 w-3.5" /> Marcar como respondida
             </ActionButton>
@@ -336,7 +340,7 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
             }
           />
           {/* pendência da conversa por regras (0167): pendente empresa / pendente cliente */}
-          <FollowupBar groupId={g.id} info={g as unknown as FollowupInfo} canEdit={!viewer} timeZone={tz} messageAt={followupMessageAt} />
+          <FollowupBar groupId={g.id} info={g as unknown as FollowupInfo} canEdit={!viewer} canDismiss={canDismissPending} timeZone={tz} messageAt={followupMessageAt} />
           <Conversation
             groupId={g.id}
             participantsCount={g.participants_count}
