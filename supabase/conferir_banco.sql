@@ -287,6 +287,7 @@ from (values
   (223, 'Conteúdo bruto das mensagens interativas (0232)', exists (select 1 from information_schema.columns
       where table_schema = 'public' and table_name = 'private_messages' and column_name = 'raw_content')),
   (224, 'Permissão para marcar como respondida e não pendente (0233)', to_regprocedure('public.has_action_access(text)') is not null),
-  (225, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (225, 'Importar contatos e filtro por número (0234)', to_regclass('public.contact_imports') is not null),
+  (226, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

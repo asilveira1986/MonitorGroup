@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { requireProfile } from '@/lib/auth';
 import { friendlyDbError } from '@/lib/db-errors';
+import type { ImportRow } from '@/lib/contact-import';
 import { createClient } from '@/lib/supabase/server';
 
 type Result<T = undefined> = { ok: true; data?: T } | { ok: false; error: string };
@@ -52,5 +53,32 @@ export async function setContactBirthday(id: string, birthday: string | null): P
   const { error } = await supabase.rpc('set_contact_birthday', { p_id: id, p_birthday: birthday || null });
   if (error) return { ok: false, error: friendlyDbError(error.message) };
   revalidatePath('/contacts');
+  return { ok: true };
+}
+
+export type ImportCounts = { processed: number; created: number; updated: number; unchanged: number; skipped: number };
+
+/** Importação de planilha (0234): abre o registro com o número conectado escolhido e o total de linhas. */
+export async function startContactImport(fileName: string, instanceId: string | null, total: number): Promise<Result<{ id: string }>> {
+  await requireProfile();
+  const { data, error } = await (await createClient()).rpc('start_contact_import', { p_file_name: fileName, p_instance_id: instanceId, p_total: total });
+  if (error) return { ok: false, error: /start_contact_import/.test(error.message) ? 'Falta aplicar o script do banco (item 0234).' : friendlyDbError(error.message) };
+  return { ok: true, data: { id: data as string } };
+}
+
+/** Um lote de linhas: o contato que já existe só é completado; o que não existe entra inteiro. */
+export async function importContactsChunk(importId: string, rows: ImportRow[]): Promise<Result<ImportCounts>> {
+  await requireProfile();
+  const { data, error } = await (await createClient()).rpc('import_contacts_chunk', { p_import_id: importId, p_rows: rows });
+  if (error) return { ok: false, error: friendlyDbError(error.message) };
+  return { ok: true, data: data as ImportCounts };
+}
+
+export async function finishContactImport(importId: string, failed: boolean, message?: string): Promise<Result> {
+  await requireProfile();
+  const { error } = await (await createClient()).rpc('finish_contact_import', { p_import_id: importId, p_status: failed ? 'failed' : 'done', p_error: message ?? null });
+  if (error) return { ok: false, error: friendlyDbError(error.message) };
+  revalidatePath('/contacts');
+  revalidatePath('/private');
   return { ok: true };
 }
