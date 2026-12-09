@@ -66,3 +66,27 @@ test('botões, lista e as respostas a eles', () => {
 test('template sem texto continua como template', () => {
   assert.deepEqual(read({ templateMessage: { hydratedTemplate: {} } }), { type: 'template', body: null });
 });
+
+test('Pix enviado como botão interativo mostra favorecido, chave e valor', () => {
+  const r = read({
+    interactiveMessage: {
+      nativeFlowMessage: {
+        buttons: [
+          {
+            name: 'payment_info',
+            buttonParamsJson: JSON.stringify({
+              currency: 'BRL',
+              total_amount: { value: 15050, offset: 100 },
+              reference_id: 'ABC1',
+              payment_settings: [{ type: 'pix_static_code', pix_static_code: { merchant_name: 'Loja X', key: '12345678900', key_type: 'CPF' } }],
+            }),
+          },
+        ],
+      },
+    },
+  });
+  assert.equal(r?.type, 'text');
+  assert.match(r?.body ?? '', /Favorecido: Loja X/);
+  assert.match(r?.body ?? '', /Chave \(CPF\): 12345678900/);
+  assert.match(r?.body ?? '', /Valor: R\$\s?150,50/);
+});
