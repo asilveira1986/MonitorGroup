@@ -1432,7 +1432,7 @@ export function PrivateInbox({
   const ownerName = (id: string) => viewer.agents.find((a) => a.id === id)?.name ?? 'outro usuário';
 
   return (
-    <Card className="grid h-[calc(100vh-14rem)] min-h-[32rem] overflow-hidden md:grid-cols-[30rem_minmax(0,1fr)]">
+    <Card className="grid h-[calc(100vh-9rem)] min-h-[32rem] overflow-hidden md:grid-cols-[30rem_minmax(0,1fr)]">
       <div className={cn('flex min-h-0 flex-col border-line md:border-r', current && 'hidden md:flex')}>
         <div className="flex items-center gap-2 border-b border-line p-3">
           <div className="relative flex-1">

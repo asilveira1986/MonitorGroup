@@ -10,18 +10,21 @@ export function PageHeader({
   description,
   action,
   stackAction,
+  compact,
 }: {
   title: string;
   description?: ReactNode;
   action?: ReactNode;
   /** ação larga (ex.: barra de filtros): fica abaixo do título e só vai para o lado em telas bem largas */
   stackAction?: boolean;
+  /** cabeçalho baixo (só o título e a ação), para dar espaço à tela */
+  compact?: boolean;
 }) {
   return (
     <div
       className={cn(
-        'mb-6 flex flex-col gap-3',
-        stackAction ? 'min-[1600px]:flex-row min-[1600px]:items-end min-[1600px]:justify-between' : 'sm:flex-row sm:items-end sm:justify-between',
+        compact ? 'mb-2 flex flex-row items-center justify-between gap-3' : 'mb-6 flex flex-col gap-3',
+        !compact && (stackAction ? 'min-[1600px]:flex-row min-[1600px]:items-end min-[1600px]:justify-between' : 'sm:flex-row sm:items-end sm:justify-between'),
       )}
     >
       <div className="flex min-w-0 gap-3">
