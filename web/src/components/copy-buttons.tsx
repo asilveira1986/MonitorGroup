@@ -20,7 +20,7 @@ export function CopyButtons({ body }: { body: string | null | undefined }) {
               () => toast.error('Não foi possível copiar'),
             );
           }}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-brand hover:bg-surface-2"
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-black/20 bg-white px-3 py-2 text-xs font-semibold text-ink shadow-sm hover:bg-black/5 active:bg-black/10"
         >
           <Copy className="h-3.5 w-3.5" />
           {c.label}
