@@ -434,12 +434,6 @@ export function ContactsBook({ tags, me, numbers }: { tags: CustomerTag[]; me: s
         )}
         {contacts && <span className="ml-auto text-xs text-muted">{list.length} contato(s)</span>}
       </div>
-            >
-              {n.label}
-            </button>
-          ))}
-        </div>
-      )}
 
       <ul className="divide-y divide-line">
         {contacts === null && (
