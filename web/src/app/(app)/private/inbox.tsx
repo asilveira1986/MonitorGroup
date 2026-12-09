@@ -4,6 +4,7 @@ import { AlertCircle, ArrowLeft, Check, CheckCheck, Clock, Eye, Trash2, Forward,
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { toast } from 'sonner';
+import { CopyButtons } from '@/components/copy-buttons';
 import { Button, Card, Field, Input, Textarea } from '@/components/ui';
 import { useAutoGrow } from '@/lib/use-auto-grow';
 import { CONTACT_INITIALS, cn, formatDateTime, formatPhone, formatTime, initials, timeAgo } from '@/lib/format';
@@ -957,12 +958,15 @@ function ChatView({
                         {m.message_type === 'contact' && !m.deleted_at && <ContactCards cards={m.contact_cards ?? []} />}
                         {/* documento guardado: o nome já aparece no cartão do arquivo */}
                         {!(m.message_type === 'document' && m.media_path) && (
+                        <>
                         <p className="whitespace-pre-wrap break-words">
                           {m.message_type !== 'text' && !m.media_path && (
                             <span className="text-ink-2">{TYPE_LABEL[m.message_type] ?? m.message_type} </span>
                           )}
                           {waFormat(m.body)}
                         </p>
+                        {!m.deleted_at && <CopyButtons body={m.body} />}
+                        </>
                         )}
                       </>
                     )}
