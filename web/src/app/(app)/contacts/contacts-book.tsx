@@ -14,6 +14,7 @@ import { activeChatOf, belongsToColleague, buildActiveIndex, type ActiveChat } f
 import { createClient } from '@/lib/supabase/client';
 import { startPrivateChat } from '../private/actions';
 import { deleteContact, saveContact, setContactBirthday, type ContactInput } from './actions';
+import { ContactsImport, numberLabel, type WaNumber } from './contacts-import';
 
 /** linha da lista (contact_directory, 0112): uma por pessoa */
 export type Contact = {
@@ -33,6 +34,8 @@ export type Contact = {
   tags?: string[];
   /** identificador com foto de perfil guardada (0113) */
   photo?: string | null;
+  /** números conectados a que o contato pertence (0234) */
+  instances?: string[];
 };
 type Filter = 'all' | 'system' | 'whatsapp' | 'chat' | 'active' | 'team';
 const FILTERS: { key: Filter; label: string }[] = [
@@ -266,11 +269,13 @@ function ActiveChatWarning({ contact, owner, lastAt, onClose }: { contact: strin
 }
 
 /** Lista de contatos com busca, filtros e as ações (novo, editar, conversar, excluir, exportar). */
-export function ContactsBook({ tags, me }: { tags: CustomerTag[]; me: string }) {
+export function ContactsBook({ tags, me, numbers }: { tags: CustomerTag[]; me: string; numbers: WaNumber[] }) {
   const router = useRouter();
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [tag, setTag] = useState('');
+  // de qual número conectado é o contato ('' = todos)
+  const [number, setNumber] = useState('');
   const [contacts, setContacts] = useState<Contact[] | null>(null);
   const [shown, setShown] = useState(SHOW_STEP);
   const [editing, setEditing] = useState<Contact | 'new' | null>(null);
@@ -324,9 +329,10 @@ export function ContactsBook({ tags, me }: { tags: CustomerTag[]; me: string }) 
             (filter === 'chat' && c.chat) ||
             (filter === 'active' && activeChatOf(c, activeIndex)) ||
             (filter === 'team' && c.team)) &&
-          (!tag || c.tags?.includes(tag)),
+          (!tag || c.tags?.includes(tag)) &&
+          (!number || c.instances?.includes(number)),
       ),
-    [contacts, filter, tag, activeIndex],
+    [contacts, filter, tag, number, activeIndex],
   );
 
   const open = (c: Contact) =>
@@ -366,6 +372,8 @@ export function ContactsBook({ tags, me }: { tags: CustomerTag[]; me: string }) 
   };
 
   return (
+    <>
+    <ContactsImport numbers={numbers} onImported={refresh} />
     <Card className="p-0">
       <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
         <div className="relative min-w-48 flex-1">
@@ -406,6 +414,25 @@ export function ContactsBook({ tags, me }: { tags: CustomerTag[]; me: string }) 
         ))}
         {contacts && <span className="ml-auto text-xs text-muted">{list.length} contato(s)</span>}
       </div>
+      {numbers.length > 1 && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-2" role="group" aria-label="Filtrar pelo número conectado">
+          <span className="mr-1 text-xs font-medium text-muted">Número:</span>
+          {[{ id: '', label: 'Todos' }, ...numbers.map((n) => ({ id: n.id, label: numberLabel(n) }))].map((n) => (
+            <button
+              key={n.id || 'all'}
+              type="button"
+              onClick={() => setNumber(n.id)}
+              aria-pressed={number === n.id}
+              className={cn(
+                'rounded-full px-3 py-1 text-xs font-medium',
+                number === n.id ? 'btn-signal text-brand-ink' : 'bg-surface-2 text-ink-2 hover:text-ink',
+              )}
+            >
+              {n.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       <ul className="divide-y divide-line">
         {contacts === null && (
@@ -496,5 +523,6 @@ export function ContactsBook({ tags, me }: { tags: CustomerTag[]; me: string }) 
         <ContactDialog contact={editing === 'new' ? null : editing} tags={tags} onClose={() => setEditing(null)} onSaved={refresh} />
       )}
     </Card>
+    </>
   );
 }
