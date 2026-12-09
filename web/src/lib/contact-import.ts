@@ -4,7 +4,7 @@
  */
 export type ImportRow = { line: number; name: string; phone: string; email: string; organization: string; notes: string; tags: string[] };
 
-export const IMPORT_CHUNK = 200;
+export const IMPORT_CHUNK = 50;
 export const IMPORT_MAX_ROWS = 20000;
 
 const norm = (s: unknown) =>

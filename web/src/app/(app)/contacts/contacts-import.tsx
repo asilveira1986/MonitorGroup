@@ -94,8 +94,13 @@ function ImportDialog({ numbers, onClose, onDone }: { numbers: WaNumber[]; onClo
     const id = started.data.id;
     try {
       for (const part of chunks(parsed.rows, IMPORT_CHUNK)) {
-        const res = await importContactsChunk(id, part);
-        if (!res.ok || !res.data) throw new Error(res.ok ? 'Falha ao importar.' : res.error);
+        // o lote é seguro de repetir (quem já foi completado não muda): tenta de novo se o banco demorar ou a rede falhar
+        let res = await importContactsChunk(id, part).catch(() => null);
+        for (let attempt = 0; attempt < 2 && !res?.ok; attempt++) {
+          await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+          res = await importContactsChunk(id, part).catch(() => null);
+        }
+        if (!res || !res.ok || !res.data) throw new Error(res && !res.ok ? res.error : 'Falha ao importar.');
         setCounts(res.data);
       }
       await finishContactImport(id, false);

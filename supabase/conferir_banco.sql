@@ -288,6 +288,7 @@ from (values
       where table_schema = 'public' and table_name = 'private_messages' and column_name = 'raw_content')),
   (224, 'Permissão para marcar como respondida e não pendente (0233)', to_regprocedure('public.has_action_access(text)') is not null),
   (225, 'Importar contatos e filtro por número (0234)', to_regclass('public.contact_imports') is not null),
-  (226, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (226, 'Importar contatos mais rápido (0235)', to_regclass('public.private_chats_company_phone_key_idx') is not null),
+  (227, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
