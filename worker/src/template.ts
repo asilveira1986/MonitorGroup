@@ -39,24 +39,69 @@ function hydratedButtons(buttons: proto.IHydratedTemplateButton[] | null | undef
     .filter(Boolean);
 }
 
-/** Botões do formato novo (nativeFlow): o texto vem num JSON (display_text, url, phone_number...). */
+const PIX_KEY_TYPES: Record<string, string> = { CPF: 'CPF', CNPJ: 'CNPJ', PHONE: 'Telefone', EMAIL: 'E-mail', EVP: 'Chave aleatória' };
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? clean(String(v)) : '');
+
+/** Valor monetário do WhatsApp Pay: { value: 12345, offset: 100 } = 123,45. */
+function money(v: unknown, currency: unknown): string {
+  if (!isObj(v)) return '';
+  const value = Number(v.value);
+  const offset = Number(v.offset) || 100;
+  if (!Number.isFinite(value)) return '';
+  const text = (value / offset).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${str(currency) === 'BRL' || !str(currency) ? 'R$' : str(currency)} ${text}`;
+}
+
+/** Cobrança / Pix (payment_info, review_and_pay, order_details...): chave, código copia e cola, favorecido e valor. */
+function paymentLines(p: Record<string, unknown>): string[] {
+  const lines: string[] = [];
+  const total = money(p.total_amount, p.currency);
+  if (total) lines.push(`💰 Valor: ${total}`);
+  const settings = Array.isArray(p.payment_settings) ? p.payment_settings : [];
+  for (const entry of settings) {
+    if (!isObj(entry)) continue;
+    const pix = (entry.pix_static_code ?? entry.pix_dynamic_code ?? entry.pix) as unknown;
+    if (isObj(pix)) {
+      const keyType = str(pix.key_type).toUpperCase();
+      lines.push('💠 Pix');
+      if (str(pix.merchant_name)) lines.push(`Favorecido: ${str(pix.merchant_name)}`);
+      if (str(pix.key)) lines.push(`Chave${PIX_KEY_TYPES[keyType] ? ` (${PIX_KEY_TYPES[keyType]})` : ''}: ${str(pix.key)}`);
+      const code = str(pix.code) || str(pix.payload) || str(pix.copy_code) || str(pix.qr_code);
+      if (code) lines.push(`Copia e cola: ${code}`);
+    }
+  }
+  if (str(p.reference_id)) lines.push(`Referência: ${str(p.reference_id)}`);
+  return lines;
+}
+
+/** Último recurso: os campos de texto do botão, para não mostrar só o tipo da mensagem. */
+function genericLines(p: Record<string, unknown>): string[] {
+  return Object.entries(p)
+    .filter(([, v]) => (typeof v === 'string' || typeof v === 'number') && clean(String(v)))
+    .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${clean(String(v))}`);
+}
+
+/** Botões do formato novo (nativeFlow): o texto vem num JSON (display_text, url, phone_number, Pix...). */
 function nativeFlowButtons(buttons: proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton[] | null | undefined): string[] {
-  return (buttons ?? [])
-    .map((b) => {
-      let p: Record<string, unknown> = {};
-      try {
-        p = JSON.parse(b.buttonParamsJson ?? '{}') as Record<string, unknown>;
-      } catch {
-        /* sem parâmetros legíveis */
-      }
-      const text = clean((p.display_text as string) ?? (p.title as string) ?? '');
-      if (!text) return '';
-      if (b.name === 'cta_url' && p.url) return `🔗 ${text}: ${clean(p.url as string)}`;
-      if (b.name === 'cta_call' && p.phone_number) return `📞 ${text}: ${clean(p.phone_number as string)}`;
-      if (b.name === 'cta_copy' && p.copy_code) return `📋 ${text}: ${clean(p.copy_code as string)}`;
-      return `🔘 ${text}`;
-    })
-    .filter(Boolean);
+  return (buttons ?? []).flatMap((b) => {
+    let p: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(b.buttonParamsJson ?? '{}');
+      if (isObj(parsed)) p = parsed;
+    } catch {
+      /* sem parâmetros legíveis */
+    }
+    const pay = paymentLines(p);
+    if (pay.length) return pay;
+    const text = clean((p.display_text as string) ?? (p.title as string) ?? '');
+    if (!text) return genericLines(p);
+    if (b.name === 'cta_url' && p.url) return [`🔗 ${text}: ${clean(p.url as string)}`];
+    if (b.name === 'cta_call' && p.phone_number) return [`📞 ${text}: ${clean(p.phone_number as string)}`];
+    if (b.name === 'cta_copy' && p.copy_code) return [`📋 ${text}: ${clean(p.copy_code as string)}`];
+    return [`🔘 ${text}`];
+  });
 }
 
 function interactiveText(m: proto.Message.IInteractiveMessage | null | undefined): string {
