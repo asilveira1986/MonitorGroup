@@ -4,6 +4,7 @@ import { AlertCircle, Check, CheckCheck, Clock, Forward, Headset, Loader2, Lock,
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { toast } from 'sonner';
+import { CopyButtons } from '@/components/copy-buttons';
 import { markMediaSeen, markSenderAsTeam, resendGroupMessage } from '../../actions';
 import { Badge, EmptyState } from '@/components/ui';
 import { cn, formatDateTime, formatDuration, formatPhone, formatTime } from '@/lib/format';
@@ -925,6 +926,7 @@ export function Conversation({
                         )}
                         {withMentions(withoutSignature(m.body, m.from_me ? m.sender_name : null) ?? '', mentionName)}
                       </p>
+                      {!m.deleted_at && <CopyButtons body={m.body} />}
                     </>
                   )}
                   <div className="mt-1 flex items-center justify-end gap-2 text-[9px] text-muted">
