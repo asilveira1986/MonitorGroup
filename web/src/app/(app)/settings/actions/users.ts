@@ -3,6 +3,7 @@
 import { randomInt } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
 import { menuConfig, requireAdmin, requireProfile } from '@/lib/auth';
+import { actionAccessOverrides } from '@/lib/action-access';
 import { screenAccessOverrides } from '@/lib/screens';
 import { dbResult as result, type ActionResult as Result } from '@/lib/action-result';
 import { friendlyDbError } from '@/lib/db-errors';
@@ -130,6 +131,24 @@ export async function saveScreenAccess(id: string, wanted: Record<string, boolea
   const overrides = screenAccessOverrides(wanted, { role: user.role, platformAdmin: Boolean(user.platform_admin) }, await menuConfig());
   const { error } = await supabase.from('profiles').update({ screen_access: overrides }).eq('id', id);
   if (error && /screen_access/.test(error.message)) return { ok: false, error: 'Falta aplicar o script do banco (item 0192).' };
+  revalidatePath('/settings/people');
+  return result(error);
+}
+
+/**
+ * Administrador: libera ou tira, só para uma pessoa, "Marcar como respondida" e "Não está pendente" (0233). Por padrão só
+ * administradores fazem essas ações. Guarda só o que foi liberado; nada liberado volta ao padrão. Não vale para si mesmo.
+ */
+export async function saveActionAccess(id: string, wanted: Record<string, boolean>): Promise<Result> {
+  const me = await requireAdmin();
+  if (id === me.id) return { ok: false, error: 'Você não pode alterar a sua própria permissão.' };
+  if (!wanted || typeof wanted !== 'object' || Array.isArray(wanted)) return { ok: false, error: 'Escolha inválida.' };
+  const supabase = await createClient();
+  const { data: user } = await supabase.from('profiles').select('id, platform_admin').eq('id', id).maybeSingle();
+  if (!user) return { ok: false, error: 'Usuário não encontrado.' };
+  if (user.platform_admin && !me.platform_admin) return { ok: false, error: 'A permissão de quem administra a plataforma só outro administrador da plataforma altera.' };
+  const { error } = await supabase.from('profiles').update({ action_access: actionAccessOverrides(wanted) }).eq('id', id);
+  if (error && /action_access/.test(error.message)) return { ok: false, error: 'Falta aplicar o script do banco (item 0233).' };
   revalidatePath('/settings/people');
   return result(error);
 }

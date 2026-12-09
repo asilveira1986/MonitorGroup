@@ -9,9 +9,11 @@ import { cn, formatDateTime, formatPhone } from '@/lib/format';
 import { createClient } from '@/lib/supabase/server';
 import type { PendingItem } from '@/lib/types';
 import { markGroupAnswered } from '../actions';
+import { canDoAction } from '@/lib/action-access';
 
 export default async function PendingPage() {
-  await requireMenu('/pending');
+  const me = await requireMenu('/pending');
+  const canMarkAnswered = canDoAction(me, 'mark_answered');
   const supabase = await createClient();
   const [{ data }, { data: settings }] = await Promise.all([
     supabase.from('pending_queue').select('*'),
@@ -113,9 +115,11 @@ export default async function PendingPage() {
                 >
                   Ver conversa
                 </Link>
-                <ActionButton action={markGroupAnswered.bind(null, item.id)} success="Conversa marcada como respondida">
-                  <CheckCheck className="h-3.5 w-3.5" /> Marcar respondida
-                </ActionButton>
+                {canMarkAnswered && (
+                  <ActionButton action={markGroupAnswered.bind(null, item.id)} success="Conversa marcada como respondida">
+                    <CheckCheck className="h-3.5 w-3.5" /> Marcar respondida
+                  </ActionButton>
+                )}
               </div>
             </Card>
           ))}

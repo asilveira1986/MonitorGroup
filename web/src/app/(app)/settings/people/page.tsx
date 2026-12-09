@@ -21,6 +21,7 @@ import { EditPerson, GeneratePasswordButton, MakeAttendantButton, NewPersonDialo
 import { PeopleSearch } from './people-search';
 import { ActiveToggle } from './active-toggle';
 import { PersonRow } from './person-dialog';
+import { ActionAccessForm } from './action-access';
 import { ScreenAccessForm, type ScreenRow } from './screen-access';
 
 type Person = { key: string; name: string; email: string | null; phone: string | null; profile?: Profile; member?: TeamMember };
@@ -268,6 +269,15 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
                 </section>
 
                 {/* telas do sistema e o que a pessoa tem acesso */}
+                {canSetScreens && u && (
+                  <ActionAccessForm
+                    key={`act-${u.role}-${JSON.stringify(u.action_access ?? null)}`}
+                    userId={u.id}
+                    name={p.name}
+                    isAdminTarget={u.role === 'admin' || Boolean(u.platform_admin)}
+                    granted={u.action_access ?? null}
+                  />
+                )}
                 {canSetScreens && u ? (
                   <ScreenAccessForm key={`${u.role}-${JSON.stringify(u.screen_access ?? null)}`} userId={u.id} name={p.name} roleLabel={ROLE_LABEL[u.role]} rows={screenRows} />
                 ) : (
