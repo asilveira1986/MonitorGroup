@@ -412,21 +412,28 @@ export function ContactsBook({ tags, me, numbers }: { tags: CustomerTag[]; me: s
             {f.label}
           </button>
         ))}
+        {numbers.length > 1 && (
+          <>
+            <span className="mx-1 h-4 w-px bg-line" aria-hidden />
+            {numbers.map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                onClick={() => setNumber(number === n.id ? '' : n.id)}
+                aria-pressed={number === n.id}
+                title="Contatos deste número conectado"
+                className={cn(
+                  'rounded-full px-3 py-1 text-xs font-medium',
+                  number === n.id ? 'btn-signal text-brand-ink' : 'bg-surface-2 text-ink-2 hover:text-ink',
+                )}
+              >
+                {n.name}
+              </button>
+            ))}
+          </>
+        )}
         {contacts && <span className="ml-auto text-xs text-muted">{list.length} contato(s)</span>}
       </div>
-      {numbers.length > 1 && (
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-2" role="group" aria-label="Filtrar pelo número conectado">
-          <span className="mr-1 text-xs font-medium text-muted">Número:</span>
-          {[{ id: '', label: 'Todos' }, ...numbers.map((n) => ({ id: n.id, label: numberLabel(n) }))].map((n) => (
-            <button
-              key={n.id || 'all'}
-              type="button"
-              onClick={() => setNumber(n.id)}
-              aria-pressed={number === n.id}
-              className={cn(
-                'rounded-full px-3 py-1 text-xs font-medium',
-                number === n.id ? 'btn-signal text-brand-ink' : 'bg-surface-2 text-ink-2 hover:text-ink',
-              )}
             >
               {n.label}
             </button>
