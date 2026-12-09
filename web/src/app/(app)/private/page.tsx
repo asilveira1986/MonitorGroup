@@ -71,14 +71,10 @@ export default async function PrivatePage({ searchParams }: { searchParams: Prom
   return (
     <div data-wide>
       <PageHeader
+        compact
         title="Conversas privadas"
-        description="Mensagens no privado do WhatsApp conectado: responda, veja os contatos e inicie conversas. Não entram nos indicadores dos grupos."
+        action={allowed && profile.platform_admin ? <PrivateRecoveryAllButton openChats={openChatCount ?? 0} /> : undefined}
       />
-      {allowed && profile.platform_admin && (
-        <div className="-mt-2 mb-3 flex justify-end">
-          <PrivateRecoveryAllButton openChats={openChatCount ?? 0} />
-        </div>
-      )}
       {!allowed ? (
         <Card>
           <EmptyState
