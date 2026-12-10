@@ -290,7 +290,8 @@ CHECKS=$(cat <<'SQL'
   (224, 'Permissão para marcar como respondida e não pendente (0233)', to_regprocedure('public.has_action_access(text)') is not null),
   (225, 'Importar contatos e filtro por número (0234)', to_regclass('public.contact_imports') is not null),
   (226, 'Importar contatos mais rápido (0235)', to_regclass('public.private_chats_company_phone_key_idx') is not null),
-  (227, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (227, 'Encaminhar conversa para outro setor (0236)', to_regclass('public.group_handoffs') is not null),
+  (228, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 SQL
 )
 VERSIONS=$(ls migrations | grep -E '^0[0-9]{3}_' | grep -v '^0001_' | cut -c1-4 | paste -sd, -)
