@@ -19,3 +19,9 @@ test('eventos entram entre as mensagens pelo horário', () => {
   assert.deepEqual([...b.keys()], [1, 2]);
   assert.equal(bucketEvents([ev({ created_at: '2026-01-01T08:00:00Z' })], sent, true).get(0)?.length, 1);
 });
+
+test('encaminhamento para outro setor: "Ana encaminhou a conversa para Comercial: “recado”"', () => {
+  const e = ev({ type: 'handoff', people: [], actor: { jid: null, phone: null, name: 'Ana' }, detail: { to_sector: 'Comercial', note: 'Cliente quer proposta' } });
+  assert.equal(describeGroupEvent(e), 'Ana encaminhou a conversa para Comercial: “Cliente quer proposta”');
+  assert.equal(describeGroupEvent(ev({ type: 'handoff', people: [], actor: null })), 'Alguém encaminhou a conversa para outro setor');
+});

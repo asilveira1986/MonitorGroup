@@ -17,7 +17,7 @@ import { canResend } from '@/lib/can-resend';
 import { keepNewerMessage } from '@/lib/keep-newer-message';
 import { Composer, OutgoingBubble, type ReplyConfig } from './composer';
 import Link from 'next/link';
-import { ClipboardList } from 'lucide-react';
+import { ClipboardList, CornerUpRight } from 'lucide-react';
 import { CHAT_SEARCH_EVENT } from '@/lib/header-button';
 import { DemandForm } from '@/components/demands/demand-form';
 import { MessageSenderPicker } from '../group-controls';
@@ -619,9 +619,9 @@ export function Conversation({
   const eventLines = (at: number) =>
     (eventsAt.get(at) ?? []).map((e) => (
       <div key={`ev-${e.id}`} className="flex justify-center py-0.5">
-        <span className="inline-flex max-w-[90%] items-center gap-1.5 rounded-full bg-surface-2 px-3 py-1 text-center text-[11px] text-ink-2">
-          {e.type === 'removed' || e.type === 'left' ? <UserMinus className="h-3 w-3 shrink-0" /> : <UserPlus className="h-3 w-3 shrink-0" />}
-          <span>{describeGroupEvent(e)}</span>
+        <span className={cn('inline-flex max-w-[90%] items-center gap-1.5 bg-surface-2 px-3 py-1 text-center text-[11px] text-ink-2', e.type === 'handoff' ? 'rounded-2xl' : 'rounded-full')}>
+          {e.type === 'handoff' ? <CornerUpRight className="h-3 w-3 shrink-0" /> : e.type === 'removed' || e.type === 'left' ? <UserMinus className="h-3 w-3 shrink-0" /> : <UserPlus className="h-3 w-3 shrink-0" />}
+          <span className="min-w-0 whitespace-pre-wrap break-words">{describeGroupEvent(e)}</span>
           <span className="text-muted">· {formatDateTime(e.created_at, timeZone)}</span>
         </span>
       </div>

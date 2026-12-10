@@ -354,7 +354,9 @@ begin
   (225, 'Importar contatos e filtro por número (0234)', to_regclass('public.contact_imports') is not null),
   (226, 'Importar contatos mais rápido (0235)', to_regclass('public.private_chats_company_phone_key_idx') is not null),
   (227, 'Encaminhar conversa para outro setor (0236)', to_regclass('public.group_handoffs') is not null),
-  (228, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (228, 'Recado do encaminhamento na conversa do grupo (0237)', exists (select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'group_events' and column_name = 'detail')),
+  (229, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -363,7 +365,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225,0226,0227,0228,0229,0230,0231,0232,0233,0234,0235,0236', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225,0226,0227,0228,0229,0230,0231,0232,0233,0234,0235,0236,0237', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -30779,6 +30781,87 @@ create trigger handoff_done_on_reply after insert on public.outgoing_messages
 $mig0236$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0237_handoff_in_conversation.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0237', $mig0237$
+-- =====================================================================
+-- O recado do encaminhamento para outro setor (0236) entra na conversa do grupo, na mesma linha das entradas e saídas de
+-- participantes: "Ana encaminhou a conversa para Comercial: “recado”".
+--  * group_events ganha o tipo 'handoff' e a coluna detail ({to_sector, note}).
+--  * create_group_handoff grava a linha junto com o encaminhamento.
+-- =====================================================================
+
+alter table public.group_events add column if not exists detail jsonb;
+alter table public.group_events drop constraint if exists group_events_type_check;
+alter table public.group_events add constraint group_events_type_check check (type in ('added', 'joined', 'removed', 'left', 'handoff'));
+
+create or replace function public.create_group_handoff(p_group uuid, p_to_sector uuid, p_note text, p_message uuid default null)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  v_company uuid := public.current_company_id();
+  v_group   public.groups%rowtype;
+  v_sector  public.sectors%rowtype;
+  v_note    text := btrim(coalesce(p_note, ''));
+  v_name    text;
+  v_id      uuid;
+begin
+  if not public.is_active_user() or not public.can_write() then
+    raise exception 'not authorized' using errcode = '42501';
+  end if;
+  select * into v_group from public.groups where id = p_group and company_id = v_company;
+  if not found or not public.has_group_permission(p_group, 'view') then
+    raise exception 'Grupo não encontrado.';
+  end if;
+  select * into v_sector from public.sectors where id = p_to_sector and company_id = v_company;
+  if not found then
+    raise exception 'Setor não encontrado.';
+  end if;
+  if v_sector.id is not distinct from v_group.sector_id then
+    raise exception 'O grupo já é do setor %.', v_sector.name;
+  end if;
+  if v_note = '' then
+    raise exception 'Escreva o recado para o setor.';
+  end if;
+  if length(v_note) > 1000 then
+    raise exception 'O recado passa de 1000 caracteres.';
+  end if;
+  if p_message is not null and not exists (select 1 from public.messages where id = p_message and group_id = p_group) then
+    p_message := null;
+  end if;
+  if exists (select 1 from public.group_handoffs where group_id = p_group and to_sector_id = p_to_sector and status = 'open') then
+    raise exception 'Esta conversa já está encaminhada para o setor %.', v_sector.name;
+  end if;
+
+  select coalesce(nullif(btrim(full_name), ''), email) into v_name from public.profiles where id = auth.uid();
+  insert into public.group_handoffs (company_id, group_id, from_sector_id, to_sector_id, requested_by, requested_by_name, message_id, note)
+  values (v_company, p_group, v_group.sector_id, p_to_sector, auth.uid(), v_name, p_message, v_note)
+  returning id into v_id;
+
+  -- linha na conversa do grupo, como as de entrada e saída de participantes (0237)
+  insert into public.group_events (company_id, group_id, type, people, actor, detail)
+  values (v_company, p_group, 'handoff', '[]'::jsonb, jsonb_build_object('name', coalesce(v_name, 'Alguém')),
+          jsonb_build_object('to_sector', v_sector.name, 'note', v_note));
+
+  -- aviso (push) para o setor de destino, menos quem encaminhou
+  perform public.queue_push(
+    v_company, 'alert', 'users',
+    '↪️ Conversa encaminhada para ' || v_sector.name,
+    concat_ws(' · ', v_group.name, left(v_note, 160)),
+    '/groups/' || p_group,
+    p_group,
+    coalesce((select array_agg(sm.user_id) from public.sector_members sm
+               join public.profiles p on p.id = sm.user_id and p.active
+              where sm.sector_id = p_to_sector and sm.user_id is distinct from auth.uid()), '{}'),
+    'handoff:' || p_group, 'handoff:' || v_id);
+  return v_id;
+end;
+$$;
+revoke all on function public.create_group_handoff(uuid, uuid, text, uuid) from public, anon;
+grant execute on function public.create_group_handoff(uuid, uuid, text, uuid) to authenticated;
+
+notify pgrst, 'reload schema';
+$mig0237$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -31077,6 +31160,8 @@ from (values
   (225, 'Importar contatos e filtro por número (0234)', to_regclass('public.contact_imports') is not null),
   (226, 'Importar contatos mais rápido (0235)', to_regclass('public.private_chats_company_phone_key_idx') is not null),
   (227, 'Encaminhar conversa para outro setor (0236)', to_regclass('public.group_handoffs') is not null),
-  (228, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (228, 'Recado do encaminhamento na conversa do grupo (0237)', exists (select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'group_events' and column_name = 'detail')),
+  (229, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
