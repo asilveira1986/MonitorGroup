@@ -357,7 +357,9 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
             }
           />
           {/* pendência da conversa por regras (0167): pendente empresa / pendente cliente */}
-          <FollowupBar groupId={g.id} info={g as unknown as FollowupInfo} canEdit={!viewer} canDismiss={canDismissPending} timeZone={tz} messageAt={followupMessageAt} />
+          <div className="mt-3 empty:hidden">
+            <FollowupBar groupId={g.id} info={g as unknown as FollowupInfo} canEdit={!viewer} canDismiss={canDismissPending} timeZone={tz} messageAt={followupMessageAt} />
+          </div>
           <HandoffList sectors={(sectors ?? []) as { id: string; name: string }[]} handoffs={(handoffRows ?? []) as OpenHandoff[]} timeZone={tz} />
           <Conversation
             groupId={g.id}
