@@ -19,7 +19,22 @@ export default async function PendingPage() {
     supabase.from('pending_queue').select('*'),
     appSettings(),
   ]);
-  const items = (data ?? []) as PendingItem[];
+  // encaminhamentos abertos para outros setores (0236): a pendência fica só com o setor de destino
+  const [{ data: handoffRows }, { data: perms }] = await Promise.all([
+    supabase.from('group_handoffs').select('id, group_id, to_sector_id, requested_by_name, note, created_at').eq('status', 'open').order('created_at'),
+    supabase.rpc('my_permissions'),
+  ]);
+  const mySectorIds = new Set(((perms as { sectors?: { id: string }[] } | null)?.sectors ?? []).map((x) => x.id));
+  const isAdminUser = me.role === 'admin' || me.platform_admin;
+  const handoffs = (handoffRows ?? []) as { id: string; group_id: string; to_sector_id: string; requested_by_name: string | null; note: string; created_at: string }[];
+  const incoming = handoffs.filter((h) => mySectorIds.has(h.to_sector_id));
+  const handedOff = new Set(handoffs.filter((h) => !mySectorIds.has(h.to_sector_id)).map((h) => h.group_id));
+  const mineIds = new Set(incoming.map((h) => h.group_id));
+  const { data: handoffGroups } = incoming.length
+    ? await supabase.from('groups').select('id, name').in('id', [...mineIds])
+    : { data: [] as { id: string; name: string }[] };
+  const groupName = new Map(((handoffGroups ?? []) as { id: string; name: string }[]).map((g) => [g.id, g.name]));
+  const items = ((data ?? []) as PendingItem[]).filter((i) => isAdminUser || mineIds.has(i.id) || !handedOff.has(i.id));
   // responsáveis da equipe por grupo (0056)
   const ids = items.map((i) => i.id);
   const [{ data: resp }, { data: team }] = await Promise.all([
@@ -57,6 +72,19 @@ export default async function PendingPage() {
           )
         }
       />
+
+      {incoming.length > 0 && (
+        <Card className="mb-3 space-y-2 border-brand-line p-4">
+          <p className="text-sm font-semibold">Encaminhadas para o meu setor ({incoming.length})</p>
+          {incoming.map((h) => (
+            <Link key={h.id} href={`/groups/${h.group_id}`} className="block rounded-xl bg-brand-soft px-3 py-2 text-[13px] hover:opacity-90">
+              <span className="font-medium">{groupName.get(h.group_id) ?? 'Grupo'}</span>
+              <span className="text-muted"> · de {h.requested_by_name ?? 'alguém'} · {formatDateTime(h.created_at)}</span>
+              <span className="block whitespace-pre-wrap break-words text-muted">{h.note}</span>
+            </Link>
+          ))}
+        </Card>
+      )}
 
       {items.length === 0 ? (
         <Card>

@@ -22,6 +22,7 @@ import type { GroupEvent } from '@/lib/group-events';
 import { GroupFiles } from './group-files';
 import { GroupCopiesSyncButton, HistoryRecoveryButton } from './history-recovery';
 import { FollowupBar } from './followup';
+import { HandoffPanel, type OpenHandoff } from './handoff';
 import type { FollowupInfo } from '@/lib/followup-view';
 import { withAdmins } from '@/lib/responsibles';
 import { DeleteRemovedGroupButton } from '../removed-groups';
@@ -103,6 +104,13 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
   const teamOptions = allTeam
     .filter((m) => m.active || responsibleIds.includes(m.id))
     .map((m) => ({ id: m.id, name: m.active ? m.name : `${m.name} (inativo)` }));
+  // encaminhamentos abertos deste grupo para outros setores (0236)
+  const { data: handoffRows } = await supabase
+    .from('group_handoffs')
+    .select('id, to_sector_id, requested_by_name, note, created_at')
+    .eq('group_id', id)
+    .eq('status', 'open')
+    .order('created_at');
   const tz = settings?.timezone;
   const st = (stats ?? {}) as {
     received?: number;
@@ -341,6 +349,14 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
           />
           {/* pendência da conversa por regras (0167): pendente empresa / pendente cliente */}
           <FollowupBar groupId={g.id} info={g as unknown as FollowupInfo} canEdit={!viewer} canDismiss={canDismissPending} timeZone={tz} messageAt={followupMessageAt} />
+          <HandoffPanel
+            groupId={g.id}
+            sectors={(sectors ?? []) as { id: string; name: string }[]}
+            groupSectorId={g.sector_id ?? null}
+            handoffs={(handoffRows ?? []) as OpenHandoff[]}
+            canCreate={!viewer && !g.removed_at}
+            timeZone={tz}
+          />
           <Conversation
             groupId={g.id}
             participantsCount={g.participants_count}
