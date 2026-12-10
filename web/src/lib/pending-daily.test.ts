@@ -170,7 +170,9 @@ test('sem pendência, os números também não recebem', async () => {
 const asUser = (db: PGlite, id: string) => db.exec(`select set_config('request.jwt.claim.sub', '${id}', false)`);
 
 test('testar agora: manda a quem clicou e aos números, sem a equipe e fora do horário', async () => {
-  const db = await setup({ time: '03:00', phones: ['11912345678'], team: true }); // fora da janela: o diário não sairia
+  // fora da janela: o diário não sairia (12 h longe de agora, para não cair na janela em nenhuma hora do dia)
+  const away = new Date(Date.now() + 12 * 3_600_000).toISOString().slice(11, 16);
+  const db = await setup({ time: away, phones: ['11912345678'], team: true });
   assert.equal(await run(db), 0);
   await asUser(db, ADMIN);
   const r = (await db.query<{ r: { queued: number; groups: number } }>('select public.send_pending_daily_test() as r')).rows[0].r;
