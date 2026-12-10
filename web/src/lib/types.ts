@@ -465,4 +465,12 @@ export type DocumentAiResult = {
   };
   model?: string;
   analyzed_at?: string;
+  /** demanda proposta, que a equipe confirma na tela (0238) */
+  demand_proposal?: {
+    description: string;
+    type: string;
+    promised_at: string | null;
+    deadline_text: string | null;
+    status: 'pending' | 'confirmed' | 'dismissed';
+  };
 };

@@ -43,6 +43,29 @@ export async function createDemand(input: {
   return result(error);
 }
 
+/** Confirma a demanda proposta a partir de um documento (0238); a equipe pode ajustar o texto e o prazo. */
+export async function confirmDocumentDemand(input: { messageId: string; description?: string; promisedAt?: string | null }): Promise<Result> {
+  const profile = await requireProfile();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc('confirm_document_demand', {
+    p_message_id: input.messageId,
+    p_description: input.description?.trim() || null,
+    p_promised_at: isoOrNull(input.promisedAt),
+    p_actor: profile.full_name || profile.email,
+  });
+  revalidatePath('/', 'layout');
+  return result(error);
+}
+
+/** Dispensa a demanda proposta a partir de um documento (0238). */
+export async function dismissDocumentDemand(messageId: string): Promise<Result> {
+  await requireProfile();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc('dismiss_document_demand', { p_message_id: messageId });
+  revalidatePath('/', 'layout');
+  return result(error);
+}
+
 export async function updateDemand(
   id: string,
   changes: {
