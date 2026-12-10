@@ -391,13 +391,24 @@ function hasContactData(body: string | null): boolean {
   return /\d{4}[\s-]?\d{4}/.test(body) && digits.length >= 8 && digits.length <= 13;
 }
 
+// a mensagem da equipe começa aceitando/agradecendo ("Boa tarde! certo, obrigada", "Perfeito, obrigado"), sem voltar a esperar nada
+const TEAM_ACCEPTS_RE = /^ (?:(?:bom dia|boa tarde|boa noite|oi|ola) )?(?:certo|certinho|ok|okay|entendi|entendido|perfeito|combinado|beleza|blz|show|otimo|obrigad[oa]|tudo bem) /;
+function teamAccepts(body: string | null): boolean {
+  // a assinatura do painel ("*Nome:*") vem na frente do texto
+  const text = ` ${normalize((body ?? '').replace(/^\s*\*[^*\n]{1,80}:\*\s*/, ''))} `;
+  return TEAM_ACCEPTS_RE.test(text) && !/ (aguard|enviar|envie|mande|manda|preciso|precisamos|falta|pendente) /.test(text);
+}
+
 export function classifyFollowup(messages: FollowupMessage[], opts: FollowupOptions): FollowupResult {
   const requestPhrases = opts.requestPhrases?.length ? opts.requestPhrases : DEFAULT_REQUEST_PHRASES;
   const deliveryPhrases = opts.deliveryPhrases?.length ? opts.deliveryPhrases : DEFAULT_DELIVERY_PHRASES;
   const due = (m: FollowupMessage) => parsePromise(m.body, new Date(m.at), { timeZone: opts.timeZone, businessEnd: opts.businessEnd })?.getTime() ?? null;
 
   let s: State = { status: null, kind: null, msg: null, since: null, trigger: null, dueAt: null, teamAfterPromise: false };
+  // o cliente já escreveu depois do pedido da equipe (mesmo sem entregar nada)? Serve para a equipe aceitar a resposta ("certo, obrigada")
+  let clientReplied = false;
   const set = (status: FollowupStatus, kind: FollowupKind, m: FollowupMessage, extra: Partial<State> = {}) => {
+    clientReplied = false;
     // pendência que continua do mesmo lado e do mesmo tipo: mantém desde quando começou
     const keepSince = s.status === status && s.kind === kind && (kind === 'question' || kind === 'reply');
     s = { status, kind, msg: m, since: keepSince ? s.since : m.at, trigger: null, dueAt: null, teamAfterPromise: false, ...extra };
@@ -449,6 +460,11 @@ export function classifyFollowup(messages: FollowupMessage[], opts: FollowupOpti
         set('resolved', 'answered', m);
         continue;
       }
+      // o cliente respondeu ao pedido (mesmo sem arquivo) e a equipe aceitou ("certo, obrigada", "perfeito"): não há mais o que esperar dele
+      if (s.status === 'client' && s.kind === 'request' && clientReplied && teamAccepts(m.body)) {
+        set('resolved', 'answered', m);
+        continue;
+      }
       // resposta comum: responde o que o cliente perguntou/escreveu; promessa e pedido ao cliente continuam
       if (s.status === 'company' && s.kind !== 'promise') set('resolved', 'answered', m);
       else if (s.kind === 'promise') s.teamAfterPromise = true;
@@ -458,6 +474,7 @@ export function classifyFollowup(messages: FollowupMessage[], opts: FollowupOpti
 
     // conversa entre clientes ("@fulano preciso do extrato" e a resposta do fulano): a equipe não foi chamada
     if (m.elsewhere) continue;
+    if (s.status === 'client') clientReplied = true;
 
     // o cliente confirma que viu/recebeu o que a equipe prometeu ("vi que enviaste o e-mail, obrigado"): promessa cumprida,
     // mesmo que a entrega tenha sido fora do grupo
