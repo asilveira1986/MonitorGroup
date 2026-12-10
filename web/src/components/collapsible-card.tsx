@@ -157,7 +157,7 @@ export function CardHeader({
     </>
   );
   return (
-    <div data-card-header="" className={cn('flex flex-wrap items-start justify-between gap-3 px-4 pt-4 sm:px-5 sm:pt-5', collapsed && 'pb-4 sm:pb-5')}>
+    <div data-card-header="" className={cn('flex flex-wrap justify-between gap-3 px-4 pt-4 sm:px-5 sm:pt-5', description || summary ? 'items-start' : 'items-center', collapsed && 'pb-4 sm:pb-5')}>
       {canCollapse ? (
         <button type="button" onClick={card?.toggle} aria-expanded={!collapsed} className="min-w-0 flex-1 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-line" title={collapsed ? 'Expandir' : 'Recolher'}>
           {titleBlock}
@@ -165,7 +165,7 @@ export function CardHeader({
       ) : (
         <div className="min-w-0">{titleBlock}</div>
       )}
-      <div className="flex items-start gap-2">
+      <div className={cn('ml-auto flex gap-2', description || summary ? 'items-start' : 'items-center')}>
         {action}
         {canCollapse && (
           <button
