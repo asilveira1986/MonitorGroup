@@ -22,7 +22,7 @@ import type { GroupEvent } from '@/lib/group-events';
 import { GroupFiles } from './group-files';
 import { GroupCopiesSyncButton, HistoryRecoveryButton } from './history-recovery';
 import { FollowupBar } from './followup';
-import { HandoffPanel, type OpenHandoff } from './handoff';
+import { HandoffButton, HandoffList, type OpenHandoff } from './handoff';
 import type { FollowupInfo } from '@/lib/followup-view';
 import { withAdmins } from '@/lib/responsibles';
 import { DeleteRemovedGroupButton } from '../removed-groups';
@@ -338,25 +338,19 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
             // recuperar mensagens que não foram guardadas (0161, experimental): só administradores
             // e sincronizar com as cópias do grupo em outros números (0166): os dois só para administradores
             action={
-              isAdminUser && !g.removed_at ? (
+              !g.removed_at ? (
                 <div className="flex flex-wrap items-center justify-end gap-1">
-                  <GroupCopiesSyncButton groupId={g.id} copies={copiesCount ?? 0} />
+                  {isAdminUser && <GroupCopiesSyncButton groupId={g.id} copies={copiesCount ?? 0} />}
                   {/* recuperar mensagens antigas (experimental): só o administrador geral da plataforma */}
-                  {profile.platform_admin && <HistoryRecoveryButton groupId={g.id} timeZone={tz} />}
+                  {isAdminUser && profile.platform_admin && <HistoryRecoveryButton groupId={g.id} timeZone={tz} />}
+                  {!viewer && <HandoffButton groupId={g.id} sectors={(sectors ?? []) as { id: string; name: string }[]} groupSectorId={g.sector_id ?? null} />}
                 </div>
               ) : undefined
             }
           />
           {/* pendência da conversa por regras (0167): pendente empresa / pendente cliente */}
           <FollowupBar groupId={g.id} info={g as unknown as FollowupInfo} canEdit={!viewer} canDismiss={canDismissPending} timeZone={tz} messageAt={followupMessageAt} />
-          <HandoffPanel
-            groupId={g.id}
-            sectors={(sectors ?? []) as { id: string; name: string }[]}
-            groupSectorId={g.sector_id ?? null}
-            handoffs={(handoffRows ?? []) as OpenHandoff[]}
-            canCreate={!viewer && !g.removed_at}
-            timeZone={tz}
-          />
+          <HandoffList sectors={(sectors ?? []) as { id: string; name: string }[]} handoffs={(handoffRows ?? []) as OpenHandoff[]} timeZone={tz} />
           <Conversation
             groupId={g.id}
             participantsCount={g.participants_count}
