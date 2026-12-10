@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertCircle, Check, CheckCheck, Clock, Forward, Headset, Loader2, Lock, MessageCircle, MessageSquareReply, Reply, RotateCcw, Search, UserCheck, UserMinus, UserPlus, UserRound } from 'lucide-react';
+import { AlertCircle, Check, CheckCheck, Clock, Forward, Headset, Loader2, Lock, MessageCircle, MessageSquareReply, Reply, RotateCcw, UserCheck, UserMinus, UserPlus, UserRound } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { toast } from 'sonner';
@@ -18,6 +18,7 @@ import { keepNewerMessage } from '@/lib/keep-newer-message';
 import { Composer, OutgoingBubble, type ReplyConfig } from './composer';
 import Link from 'next/link';
 import { ClipboardList } from 'lucide-react';
+import { CHAT_SEARCH_EVENT } from '@/lib/header-button';
 import { DemandForm } from '@/components/demands/demand-form';
 import { MessageSenderPicker } from '../group-controls';
 import { PAGE_SIZE } from './constants';
@@ -337,6 +338,12 @@ export function Conversation({
   const seedTerm = params.get('busca');
   const seedMsg = params.get('msg');
   const [searching, setSearching] = useState(Boolean(seedTerm));
+  // o botão Pesquisar fica no cabeçalho da conversa (page.tsx) e avisa por evento
+  useEffect(() => {
+    const open = () => setSearching(true);
+    window.addEventListener(CHAT_SEARCH_EVENT, open);
+    return () => window.removeEventListener(CHAT_SEARCH_EVENT, open);
+  }, []);
 
   // junta as mensagens recentes (atualizadas em tempo real) com as antigas já carregadas
   const messages = useMemo(() => {
@@ -685,17 +692,7 @@ export function Conversation({
         onClose={() => setSearching(false)}
       />
     ) : (
-      <div className="flex justify-end border-b border-line px-3 py-1">
-        <button
-          type="button"
-          onClick={() => setSearching(true)}
-          className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs text-ink-2 hover:bg-surface-2 hover:text-ink"
-          title="Pesquisar nesta conversa"
-          aria-label="Pesquisar nesta conversa"
-        >
-          <Search className="h-3.5 w-3.5" /> Pesquisar
-        </button>
-      </div>
+      null
     )}
     {/* flex-col-reverse mantém a rolagem ancorada nas mensagens mais recentes. No lg a conversa ocupa a altura do card (a
         mesma da lista de membros) e rola por dentro; abaixo disso, a altura é limitada como antes. */}
