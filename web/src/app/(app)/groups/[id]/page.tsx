@@ -79,7 +79,7 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
     // etiquetas de clientes (0103)
     supabase.from('customer_tags').select('id, name, color').order('name'),
     // entradas e saídas de participantes, como linhas da conversa (0225; sem o script, vem vazio)
-    supabase.from('group_events').select('id, type, people, actor, created_at').eq('group_id', id).order('created_at', { ascending: false }).limit(300),
+    supabase.from('group_events').select('id, type, people, actor, detail, created_at').eq('group_id', id).order('created_at', { ascending: false }).limit(300),
   ]);
   // o que depende do grupo, também junto: a imagem dele e a hora da mensagem da pendência (pode estar além das mensagens carregadas)
   const followupMessageId = (group as { followup_message_id?: string | null } | null)?.followup_message_id ?? null;

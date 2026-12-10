@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
 const MIGRATION = readFileSync(new URL('../../../supabase/migrations/0236_group_handoffs.sql', import.meta.url), 'utf8');
+const MIGRATION_EVENT = readFileSync(new URL('../../../supabase/migrations/0237_handoff_in_conversation.sql', import.meta.url), 'utf8');
 const C = '00000000-0000-0000-0000-0000000000c1';
 const CIVEL = '00000000-0000-0000-0000-00000000c001';
 const TRAB = '00000000-0000-0000-0000-00000000f001';
@@ -24,6 +25,7 @@ async function setup() {
     create table public.sector_members (sector_id uuid, user_id uuid);
     create table public.groups (id uuid primary key, company_id uuid, name text, sector_id uuid);
     create table public.messages (id uuid primary key, group_id uuid);
+    create table public.group_events (id uuid primary key default gen_random_uuid(), company_id uuid, group_id uuid, type text not null check (type in ('added', 'joined', 'removed', 'left')), people jsonb not null default '[]', actor jsonb, created_at timestamptz not null default now());
     create table public.outgoing_messages (id uuid primary key, group_id uuid, created_by uuid);
     create function public.current_company_id() returns uuid language sql stable as $$ select company_id from public.profiles where id = auth.uid() $$;
     create function public.is_active_user() returns boolean language sql stable as $$ select true $$;
@@ -44,6 +46,7 @@ async function setup() {
     insert into public.groups values ('${G}', '${C}', 'Cliente X', '${CIVEL}');
   `);
   await db.exec(MIGRATION);
+  await db.exec(MIGRATION_EVENT);
   return db;
 }
 const as = async (db: PGlite, user: string, sql: string) => {
@@ -93,4 +96,14 @@ test('não encaminha para o próprio setor, sem recado, nem duas vezes', async (
   await assert.rejects(as(db, UC, `select public.create_group_handoff('${G}', '${TRAB}', '  ')`), /Escreva o recado/);
   await as(db, UC, `select public.create_group_handoff('${G}', '${TRAB}', 'ok')`);
   await assert.rejects(as(db, UC, `select public.create_group_handoff('${G}', '${TRAB}', 'de novo')`), /já está encaminhada/);
+});
+
+test('o recado entra na conversa do grupo como uma linha de evento', async () => {
+  const db = await setup();
+  await as(db, UC, `select public.create_group_handoff('${G}', '${TRAB}', 'Tem verba trabalhista')`);
+  const r = await db.query<{ type: string; actor: { name: string }; detail: { to_sector: string; note: string } }>('select type, actor, detail from public.group_events');
+  assert.equal(r.rows.length, 1);
+  assert.equal(r.rows[0].type, 'handoff');
+  assert.equal(r.rows[0].actor.name, 'Ana Cível');
+  assert.deepEqual(r.rows[0].detail, { to_sector: 'Trabalhista', note: 'Tem verba trabalhista' });
 });

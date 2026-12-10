@@ -2,9 +2,11 @@
 export type GroupEventPerson = { jid: string | null; phone: string | null; name: string | null };
 export type GroupEvent = {
   id: string;
-  type: 'added' | 'joined' | 'removed' | 'left';
+  type: 'added' | 'joined' | 'removed' | 'left' | 'handoff';
   people: GroupEventPerson[];
   actor: (GroupEventPerson & { is_me?: boolean }) | null;
+  /** só no 'handoff' (0237): setor de destino e o recado */
+  detail?: { to_sector?: string; note?: string } | null;
   created_at: string;
 };
 
@@ -31,6 +33,8 @@ export function describeGroupEvent(e: GroupEvent): string {
   const who = listOf(e.people);
   const actor = e.actor ? (e.actor.is_me ? 'Você' : nameOf(e.actor)) : null;
   switch (e.type) {
+    case 'handoff':
+      return `${actor ?? 'Alguém'} encaminhou a conversa para ${e.detail?.to_sector ?? 'outro setor'}${e.detail?.note ? `: “${e.detail.note}”` : ''}`;
     case 'joined':
       return `${who} entrou no grupo`;
     case 'left':

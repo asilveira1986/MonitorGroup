@@ -291,7 +291,9 @@ CHECKS=$(cat <<'SQL'
   (225, 'Importar contatos e filtro por número (0234)', to_regclass('public.contact_imports') is not null),
   (226, 'Importar contatos mais rápido (0235)', to_regclass('public.private_chats_company_phone_key_idx') is not null),
   (227, 'Encaminhar conversa para outro setor (0236)', to_regclass('public.group_handoffs') is not null),
-  (228, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (228, 'Recado do encaminhamento na conversa do grupo (0237)', exists (select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'group_events' and column_name = 'detail')),
+  (229, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 SQL
 )
 VERSIONS=$(ls migrations | grep -E '^0[0-9]{3}_' | grep -v '^0001_' | cut -c1-4 | paste -sd, -)
