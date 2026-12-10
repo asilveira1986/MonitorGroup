@@ -2,6 +2,7 @@
 
 import { AlertTriangle, ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { DocumentDemandDialog } from './document-demand-dialog';
 import { AudioPlayer } from '@/components/audio-player';
 import { formatSize } from '@/lib/format';
 import { getGallery } from '@/lib/image-gallery';
@@ -129,7 +130,7 @@ export function MessageMedia({ message: m, onViewed }: { message: Message; onVie
           />
         </button>
         {zoom && <Lightbox src={src} alt={sticker ? 'Figurinha' : label} onClose={() => setZoom(false)} />}
-        {m.doc_ai && <DocumentAiNote result={m.doc_ai} />}
+        {m.doc_ai && <DocumentAiNote result={m.doc_ai} messageId={m.id} />}
       </>
     );
   }
@@ -177,7 +178,7 @@ export function MessageMedia({ message: m, onViewed }: { message: Message; onVie
         <Download className="h-3.5 w-3.5" /> Baixar
       </a>
     </div>
-    {m.doc_ai && <DocumentAiNote result={m.doc_ai} />}
+    {m.doc_ai && <DocumentAiNote result={m.doc_ai} messageId={m.id} />}
     </>
   );
 }
@@ -185,8 +186,21 @@ export function MessageMedia({ message: m, onViewed }: { message: Message; onVie
 const brDate = (iso: string) => (/^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : iso);
 
 /** O que a IA leu no arquivo (0226): tipo, resumo, ação pedida e, ao abrir, os dados principais. */
-function DocumentAiNote({ result: a }: { result: DocumentAiResult }) {
+function DocumentAiNote({ result: a, messageId }: { result: DocumentAiResult; messageId: string }) {
   const kind = DOCUMENT_KIND_LABEL[a.tipo] ?? 'Documento';
+  const proposal = a.demand_proposal;
+  const pendingDemand = proposal?.status === 'pending';
+  const [asking, setAsking] = useState(false);
+  // Documento recém-analisado com demanda proposta: abre a pergunta sozinha (uma vez por mensagem neste navegador).
+  // Análises antigas só mostram o botão, para não abrir uma pilha de perguntas ao entrar na conversa.
+  useEffect(() => {
+    if (!pendingDemand) return;
+    const fresh = a.analyzed_at ? Date.now() - new Date(a.analyzed_at).getTime() < 10 * 60_000 : false;
+    const key = `doc-demand-asked:${messageId}`;
+    if (!fresh || localStorage.getItem(key)) return;
+    localStorage.setItem(key, '1');
+    setAsking(true);
+  }, [pendingDemand, a.analyzed_at, messageId]);
   return (
     <div className="mb-1 rounded-xl border border-line bg-surface px-3 py-2 text-xs">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -225,6 +239,18 @@ function DocumentAiNote({ result: a }: { result: DocumentAiResult }) {
           <b>Ação:</b> {a.acao}
         </p>
       )}
+      {pendingDemand && (
+        <button
+          type="button"
+          onClick={() => setAsking(true)}
+          className="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-line bg-surface-2 px-2 py-1 font-medium text-brand-text hover:underline"
+        >
+          Criar demanda deste documento?
+        </button>
+      )}
+      {proposal?.status === 'confirmed' && <p className="mt-1 text-muted">Demanda criada a partir deste documento.</p>}
+      {proposal?.status === 'dismissed' && <p className="mt-1 text-muted">Demanda dispensada.</p>}
+      {asking && <DocumentDemandDialog messageId={messageId} result={a} onClose={() => setAsking(false)} />}
       {a.campos.length > 0 && (
         <details className="mt-1">
           <summary className="cursor-pointer text-muted hover:text-ink">Dados do documento ({a.campos.length})</summary>

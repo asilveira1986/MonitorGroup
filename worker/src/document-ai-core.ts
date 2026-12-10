@@ -87,7 +87,17 @@ export const DocumentAnalysisSchema = z.object({
 export type DocumentAnalysis = z.infer<typeof DocumentAnalysisSchema>;
 
 /** O que fica gravado na mensagem (coluna messages.doc_ai) e o painel mostra embaixo do arquivo. */
-export type StoredDocumentAnalysis = DocumentAnalysis & { model: string; analyzed_at: string };
+/** Demanda proposta a partir do documento (0238): só vira demanda quando a equipe confirma na tela. */
+export type DemandProposal = {
+  description: string;
+  type: string;
+  /** AAAA-MM-DDTHH:MM:SS-03:00, ou null se o documento não tem prazo */
+  promised_at: string | null;
+  /** texto do prazo (ex.: "prazo de 15 dias úteis até 20/12/2026") */
+  deadline_text: string | null;
+  status: 'pending' | 'confirmed' | 'dismissed';
+};
+export type StoredDocumentAnalysis = DocumentAnalysis & { model: string; analyzed_at: string; demand_proposal?: DemandProposal };
 
 export const DOCUMENT_SYSTEM_PROMPT = `Você analisa arquivos (documentos e fotos) que clientes enviam em grupos de WhatsApp de atendimento de uma empresa.
 Leia o arquivo e devolva:

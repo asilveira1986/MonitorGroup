@@ -188,28 +188,24 @@ export async function analyzeDocument(args: {
       analysis = await analyzeWithAi(args, settings);
     }
     if (!analysis) return;
-    const stored: StoredDocumentAnalysis = { ...analysis, model: mode === 'rules' ? 'regras' : DOCUMENT_AI_MODEL, analyzed_at: new Date().toISOString() };
+    // A demanda não abre sozinha (0238): fica proposta no resultado e a equipe confirma numa tela com o que é o documento,
+    // o prazo e a ação.
+    const demand = demandFor(analysis, settings.document_ai_demand_kinds, todaySaoPaulo());
+    const stored: StoredDocumentAnalysis = {
+      ...analysis,
+      model: mode === 'rules' ? 'regras' : DOCUMENT_AI_MODEL,
+      analyzed_at: new Date().toISOString(),
+      ...(demand
+        ? { demand_proposal: { description: demand.description, type: demand.type, promised_at: demand.promisedAt, deadline_text: demand.deadline?.text ?? null, status: 'pending' as const } }
+        : {}),
+    };
     const { error } = await db.from('messages').update({ doc_ai: stored }).eq('id', args.messageId);
     if (error) {
       // banco sem o script 0226: não há onde guardar, nem alerta
       if (!/doc_ai/.test(error.message)) logger.warn({ err: error, messageId: args.messageId }, 'Análise de documentos: falha ao gravar a análise');
       return;
     }
-
-    const demand = demandFor(analysis, settings.document_ai_demand_kinds, todaySaoPaulo());
-    if (demand) {
-      const { error: demandError } = await db.rpc('create_demand', {
-        p_group_id: args.groupId,
-        p_description: demand.description,
-        p_message_id: args.messageId,
-        p_type: demand.type,
-        p_promised_at: demand.promisedAt,
-        p_source: 'document',
-        p_actor: 'IA (documento)',
-      });
-      if (demandError) logger.warn({ err: demandError }, 'Análise de documentos: falha ao abrir a demanda');
-      else logger.info({ group: args.groupName, mode, tipo: analysis.tipo, prazo: demand.deadline?.date ?? null }, 'Análise de documentos: demanda aberta');
-    }
+    if (demand) logger.info({ group: args.groupName, mode, tipo: analysis.tipo, prazo: demand.deadline?.date ?? null }, 'Análise de documentos: demanda proposta, aguardando confirmação');
 
     const reason = alertReason(analysis, settings.document_ai_alert_kinds);
     if (reason) {

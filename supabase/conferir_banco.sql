@@ -292,6 +292,7 @@ from (values
   (227, 'Encaminhar conversa para outro setor (0236)', to_regclass('public.group_handoffs') is not null),
   (228, 'Recado do encaminhamento na conversa do grupo (0237)', exists (select 1 from information_schema.columns
       where table_schema = 'public' and table_name = 'group_events' and column_name = 'detail')),
-  (229, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (229, 'Demanda de documento com confirmação (0238)', to_regprocedure('public.confirm_document_demand(uuid,text,timestamptz,text)') is not null),
+  (230, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;
