@@ -5,6 +5,7 @@ import { Card, EmptyState, PageHeader } from '@/components/ui';
 import { appSettings } from '@/lib/app-settings';
 import { requireMenu } from '@/lib/auth';
 import { defaultPanelSector } from '@/lib/panel-defaults';
+import { handoffByGroup, handoffFollowup, type OpenHandoffRow } from '@/lib/handoff-view';
 import { dedupeGroups, withAdmins } from '@/lib/responsibles';
 import { createClient } from '@/lib/supabase/server';
 import { GroupsPanel, type PanelGroup } from './panel';
@@ -19,7 +20,7 @@ export const metadata: Metadata = { title: 'Monitor Group · Painel de grupos' }
 export default async function PanelPage() {
   const profile = await requireMenu('/panel');
   const supabase = await createClient();
-  const [{ data, error }, { data: groupSectors }, { data: sectors }, { data: team }, { data: myIds }, { data: settings }, { data: adminRows }, { data: photoRows }] = await Promise.all([
+  const [{ data, error }, { data: groupSectors }, { data: sectors }, { data: team }, { data: myIds }, { data: settings }, { data: adminRows }, { data: photoRows }, { data: handoffRows }] = await Promise.all([
     supabase.rpc('groups_panel'),
     supabase.from('groups').select('*'),
     supabase.from('sectors').select('id, name').order('name'),
@@ -31,6 +32,8 @@ export default async function PanelPage() {
     supabase.rpc('admin_team_member_ids'),
     // grupos com imagem guardada (junto com o resto: uma ida ao banco só)
     supabase.from('contact_avatars').select('jid').like('jid', '%@g.us').not('path', 'is', null),
+    // encaminhamentos abertos para outro setor (0236): o grupo fica pendente para o setor de destino
+    supabase.from('group_handoffs').select('group_id, to_sector_id, requested_by_name, note, created_at').eq('status', 'open'),
   ]);
   const adminsOn = settings?.admins_responsible_all === true;
   const adminIds: string[] = adminsOn ? ((adminRows ?? []) as string[]) : [];
@@ -49,6 +52,8 @@ export default async function PanelPage() {
   const teamName = new Map((team ?? []).map((t) => [t.id as string, t.name as string]));
   const responsiblesOf = (i: GroupInfo | undefined) =>
     i?.responsible_member_ids?.length ? i.responsible_member_ids : i?.responsible_member_id ? [i.responsible_member_id] : [];
+  const handoffs = handoffByGroup((handoffRows ?? []) as OpenHandoffRow[]);
+  const sectorName = new Map((sectors ?? []).map((x) => [x.id as string, x.name as string]));
   const groups = ((data ?? []) as PanelGroup[]).map((g) => ({
     ...g,
     sector_id: infoOf.get(g.id)?.sector_id ?? null,
@@ -63,7 +68,12 @@ export default async function PanelPage() {
     followup_due_at: infoOf.get(g.id)?.followup_due_at ?? null,
     responsible_names: withAdmins(responsiblesOf(infoOf.get(g.id)).map((id) => teamName.get(id) ?? 'Responsável'), adminsOn),
     photo_jid: withPhoto.has(infoOf.get(g.id)?.jid ?? '') ? (infoOf.get(g.id)?.jid ?? null) : null,
-  }));
+  })).map((g) => {
+    // encaminhado para outro setor: aparece no setor de destino como pendente empresa, com o recado
+    const h = handoffs.get(g.id);
+    if (!h) return g;
+    return { ...g, ...handoffFollowup(h, sectorName.get(h.to_sector_id) ?? 'outro setor'), sector_id: h.to_sector_id, status: g.status === 'late' ? g.status : ('waiting' as const) };
+  });
   // filtro por responsável: toda a equipe ativa + quem ainda é responsável por algum grupo
   const inUse = new Set(groups.flatMap((g) => g.responsible_ids));
   const responsibles = (team ?? [])
