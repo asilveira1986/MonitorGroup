@@ -565,3 +565,21 @@ test('equipe pediu algo e o cliente só se desculpa: continua pendente cliente',
   const r = run([team('Pode me enviar o contrato?', 0), client('amanhã eu vejo isso', 5)]);
   assert.equal(r.status, 'client');
 });
+
+test('equipe perguntou, o cliente respondeu e a equipe aceitou ("certo, obrigada"): não fica Pendente cliente', () => {
+  const r = run([
+    team('*Francielle de Oliveira Prestes:* serão esses ou tem mais algum?', 0),
+    client('Bom dia', 50),
+    client('São apenas esses pedidos 1 de cada', 51),
+    team('*Francielle de Oliveira Prestes:*\nBoa tarde! certo, obrigada', 270),
+  ]);
+  assert.equal(r.status, 'resolved');
+  assert.equal(r.kind, 'answered');
+});
+
+test('a equipe só aceita se o cliente já escreveu; e "ok, aguardamos" continua esperando', () => {
+  // ninguém respondeu ainda: a bola segue com o cliente
+  assert.equal(run([team('Pode enviar o contrato?', 0), team('Certo, obrigada', 5)]).status, 'client');
+  // o cliente adiou e a equipe continua aguardando a entrega
+  assert.equal(run([team('Pode enviar o contrato?', 0), client('amanhã envio', 5), team('Certo, aguardamos o contrato', 10)]).status, 'client');
+});
