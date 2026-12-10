@@ -24,6 +24,7 @@ import { GroupCopiesSyncButton, HistoryRecoveryButton } from './history-recovery
 import { FollowupBar } from './followup';
 import { ChatSearchButton, HandoffButton, HandoffList, type OpenHandoff } from './handoff';
 import type { FollowupInfo } from '@/lib/followup-view';
+import { handoffByGroup, handoffFollowup, type OpenHandoffRow } from '@/lib/handoff-view';
 import { withAdmins } from '@/lib/responsibles';
 import { DeleteRemovedGroupButton } from '../removed-groups';
 
@@ -111,6 +112,9 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
     .eq('group_id', id)
     .eq('status', 'open')
     .order('created_at');
+  // encaminhado para outro setor (0236): a faixa mostra "Pendente empresa" para o destino, com o recado
+  const handoff = handoffByGroup(((handoffRows ?? []) as (OpenHandoff & { group_id?: string })[]).map((h) => ({ ...h, group_id: id }) as OpenHandoffRow)).get(id) ?? null;
+  const followupInfo = (handoff ? { ...g, ...handoffFollowup(handoff, (sectors ?? []).find((x) => x.id === handoff.to_sector_id)?.name ?? 'outro setor') } : g) as unknown as FollowupInfo;
   const tz = settings?.timezone;
   const st = (stats ?? {}) as {
     received?: number;
@@ -358,7 +362,7 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
           />
           {/* pendência da conversa por regras (0167): pendente empresa / pendente cliente */}
           <div className="mt-3 empty:hidden">
-            <FollowupBar groupId={g.id} info={g as unknown as FollowupInfo} canEdit={!viewer} canDismiss={canDismissPending} timeZone={tz} messageAt={followupMessageAt} />
+            <FollowupBar groupId={g.id} info={followupInfo} canEdit={!viewer && !handoff} canDismiss={canDismissPending && !handoff} timeZone={tz} messageAt={handoff ? handoff.created_at : followupMessageAt} />
           </div>
           <HandoffList sectors={(sectors ?? []) as { id: string; name: string }[]} handoffs={(handoffRows ?? []) as OpenHandoff[]} timeZone={tz} />
           <Conversation
