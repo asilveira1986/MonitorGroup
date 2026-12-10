@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Badge, Button } from '@/components/ui';
 import { cn, formatDateTime } from '@/lib/format';
+import { HEADER_BTN } from '@/lib/header-button';
 import { ago, DAY_OPTIONS, DEFAULT_DAYS, isOpen, queueHints, STALLED_RUNNING_MS, STATUS_LABEL, summary, type QueueInfo } from '@/lib/history-recovery';
 import { diagnose, recoveryLimitText, type ReceiveDiagnosis } from '@/lib/receive-diagnosis';
 import { cancelHistoryRecovery, groupReceiveDiagnosis, latestHistoryRecovery, startHistoryRecovery, syncGroupCopies, type HistoryRequestView } from '../history-actions';
@@ -232,9 +233,9 @@ export function HistoryRecoveryButton({ groupId, timeZone }: { groupId: string; 
 
   return (
     <div ref={box} className="relative">
-      <Button
-        size="sm"
-        variant="ghost"
+      <button
+        type="button"
+        className={HEADER_BTN}
         onClick={() => {
           if (!open) setLoading(true);
           setOpen(!open);
@@ -243,7 +244,7 @@ export function HistoryRecoveryButton({ groupId, timeZone }: { groupId: string; 
         title="Recuperar mensagens que não foram guardadas (experimental)"
       >
         <History className="h-3.5 w-3.5" /> Recuperar mensagens
-      </Button>
+      </button>
       {open && (
         <div className="absolute right-0 top-9 z-30">
           <HistoryRecoveryPanel
@@ -285,9 +286,9 @@ export function GroupCopiesSyncButton({ groupId, copies }: { groupId: string; co
     }
   };
   return (
-    <Button
-      size="sm"
-      variant="ghost"
+    <button
+      type="button"
+      className={HEADER_BTN}
       onClick={() => void sync()}
       disabled={syncing || none}
       title={
@@ -297,6 +298,6 @@ export function GroupCopiesSyncButton({ groupId, copies }: { groupId: string; co
       }
     >
       {syncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />} Sincronizar setores
-    </Button>
+    </button>
   );
 }

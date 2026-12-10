@@ -1,11 +1,12 @@
 'use client';
 
-import { CornerUpRight, Loader2, X } from 'lucide-react';
+import { CornerUpRight, Loader2, Search, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { toast } from 'sonner';
 import { Button, Select, Textarea } from '@/components/ui';
 import { formatDateTime } from '@/lib/format';
+import { CHAT_SEARCH_EVENT, HEADER_BTN } from '@/lib/header-button';
 import { createGroupHandoff, resolveGroupHandoff } from '../handoff-actions';
 
 export type OpenHandoff = { id: string; to_sector_id: string; requested_by_name: string | null; note: string; created_at: string };
@@ -41,7 +42,7 @@ export function HandoffButton({ groupId, sectors, groupSectorId }: { groupId: st
         type="button"
         onClick={() => setOpen(true)}
         title="Encaminhar a conversa para outro setor"
-        className="inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-surface px-2 text-xs text-ink-2 hover:bg-surface-2 hover:text-ink sm:h-7"
+        className={HEADER_BTN}
       >
         <CornerUpRight className="h-3.5 w-3.5" /> Encaminhar
       </button>
@@ -81,6 +82,15 @@ export function HandoffButton({ groupId, sectors, groupSectorId }: { groupId: st
         </div>
       )}
     </>
+  );
+}
+
+/** Pesquisar na conversa: fica no cabeçalho, ao lado dos outros botões; a conversa escuta o evento e abre a busca. */
+export function ChatSearchButton() {
+  return (
+    <button type="button" className={HEADER_BTN} title="Pesquisar nesta conversa" aria-label="Pesquisar nesta conversa" onClick={() => window.dispatchEvent(new Event(CHAT_SEARCH_EVENT))}>
+      <Search className="h-3.5 w-3.5" /> Pesquisar
+    </button>
   );
 }
 

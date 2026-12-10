@@ -22,7 +22,7 @@ import type { GroupEvent } from '@/lib/group-events';
 import { GroupFiles } from './group-files';
 import { GroupCopiesSyncButton, HistoryRecoveryButton } from './history-recovery';
 import { FollowupBar } from './followup';
-import { HandoffButton, HandoffList, type OpenHandoff } from './handoff';
+import { ChatSearchButton, HandoffButton, HandoffList, type OpenHandoff } from './handoff';
 import type { FollowupInfo } from '@/lib/followup-view';
 import { withAdmins } from '@/lib/responsibles';
 import { DeleteRemovedGroupButton } from '../removed-groups';
@@ -230,19 +230,28 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
                 )}
               </div>
             </div>
-            {profile.role === 'admin' && (
-              <div>
-                <p className="mb-0.5 flex items-center gap-1 text-[9px] font-medium text-ink-2">
-                  <Building2 className="h-3.5 w-3.5" /> Setor
-                </p>
+            <div>
+              <p className="mb-0.5 flex items-center gap-1 text-[9px] font-medium text-ink-2">
+                <Building2 className="h-3.5 w-3.5" /> Setor
+              </p>
+              {profile.role === 'admin' ? (
                 <SectorSelect groupId={g.id} sectorId={g.sector_id ?? null} sectors={sectors ?? []} />
-              </div>
-            )}
-            {profile.role === 'admin' && (
-              <div>
-                <p className="mb-0.5 flex items-center gap-1 text-[9px] font-medium text-ink-2">
-                  <UserCheck className="h-3.5 w-3.5" /> Responsáveis pelo grupo (da equipe)
-                </p>
+              ) : (
+                <div className="flex h-9 items-center rounded-xl border border-line bg-surface-2 px-3 text-[12px] text-ink-2" title="Só administradores alteram o setor">
+                  {(sectors ?? []).find((x) => x.id === g.sector_id)?.name ?? (g.sector_id ? 'Outro setor' : 'Sem setor')}
+                </div>
+              )}
+            </div>
+            <div>
+              <p className="mb-0.5 flex items-center gap-1 text-[9px] font-medium text-ink-2">
+                <UserCheck className="h-3.5 w-3.5" /> Responsáveis pelo grupo (da equipe)
+              </p>
+              {profile.role !== 'admin' ? (
+                <div className="flex h-9 items-center truncate rounded-xl border border-line bg-surface-2 px-3 text-[12px] text-ink-2" title="Só administradores alteram os responsáveis">
+                  {responsibleNames.length ? responsibleNames.join(', ') : 'Sem responsável'}
+                </div>
+              ) : (
+                <>
                 <ResponsiblesSelect groupId={g.id} memberIds={responsibleIds} members={teamOptions} />
                 {teamOptions.length === 0 && (
                   <p className="mt-1 text-[9px] text-muted">
@@ -253,8 +262,9 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
                     .
                   </p>
                 )}
-              </div>
-            )}
+                </>
+              )}
+            </div>
             {g.pending_since && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-warning/50 bg-warning/5 px-3 py-1.5 sm:col-span-2 xl:col-span-1 xl:flex-nowrap">
                 <p className="flex items-center gap-2 whitespace-nowrap text-[12px]">
@@ -338,14 +348,13 @@ export default async function GroupPage({ params, searchParams }: PageProps<'/gr
             // recuperar mensagens que não foram guardadas (0161, experimental): só administradores
             // e sincronizar com as cópias do grupo em outros números (0166): os dois só para administradores
             action={
-              !g.removed_at ? (
-                <div className="flex flex-wrap items-center justify-end gap-1">
-                  {isAdminUser && <GroupCopiesSyncButton groupId={g.id} copies={copiesCount ?? 0} />}
-                  {/* recuperar mensagens antigas (experimental): só o administrador geral da plataforma */}
-                  {isAdminUser && profile.platform_admin && <HistoryRecoveryButton groupId={g.id} timeZone={tz} />}
-                  {!viewer && <HandoffButton groupId={g.id} sectors={(sectors ?? []) as { id: string; name: string }[]} groupSectorId={g.sector_id ?? null} />}
-                </div>
-              ) : undefined
+              <div className="flex flex-wrap items-center justify-end gap-1">
+                <ChatSearchButton />
+                {!g.removed_at && !viewer && <HandoffButton groupId={g.id} sectors={(sectors ?? []) as { id: string; name: string }[]} groupSectorId={g.sector_id ?? null} />}
+                {!g.removed_at && isAdminUser && <GroupCopiesSyncButton groupId={g.id} copies={copiesCount ?? 0} />}
+                {/* recuperar mensagens antigas (experimental): só o administrador geral da plataforma */}
+                {!g.removed_at && isAdminUser && profile.platform_admin && <HistoryRecoveryButton groupId={g.id} timeZone={tz} />}
+              </div>
             }
           />
           {/* pendência da conversa por regras (0167): pendente empresa / pendente cliente */}

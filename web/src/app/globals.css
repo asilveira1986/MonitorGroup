@@ -225,6 +225,12 @@ body {
 .btn-signal:hover {
   filter: brightness(1.04) saturate(1.05);
 }
+/* botões neutros que ficam no verde do botão principal ao passar o mouse */
+.btn-hover-signal:hover:not(:disabled) {
+  background: linear-gradient(180deg, #d6fb5c 0%, #c6f432 45%, #afe01d 100%);
+  border-color: transparent;
+  color: var(--brand-ink);
+}
 
 /* menu lateral: azul-marinho com degradê e brilho verde no topo */
 .theme-deep.sidebar-glow {
