@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { dbResult, type ActionResult } from '@/lib/action-result';
-import { requirePlatformAdmin } from '@/lib/auth';
+import { requireBroadcasts, requirePlatformAdmin } from '@/lib/auth';
 import {
   MAX_MEDIA_BYTES,
   mediaTypeFromMime,
@@ -26,7 +26,7 @@ export async function previewAudience(
   filter: BroadcastFilter,
   opts: { limit?: number; search?: string } = {},
 ): Promise<{ ok: true; total: number; rows: BroadcastRecipient[] } | { ok: false; error: string }> {
-  await requirePlatformAdmin();
+  await requireBroadcasts();
   const supabase = await createClient();
   const { data, error } = await supabase.rpc('broadcast_preview', {
     p_filter: filter,
@@ -61,7 +61,7 @@ export type NewBroadcast = {
 
 /** Cria o disparo (envia agora ou agenda) com o público do filtro, menos os desmarcados. */
 export async function createBroadcast(input: NewBroadcast): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
-  await requirePlatformAdmin();
+  await requireBroadcasts();
   const when = input.scheduledAt ? new Date(input.scheduledAt) : null;
   if (when && Number.isNaN(when.getTime())) return { ok: false, error: 'Data de envio inválida.' };
   if (when && when.getTime() < Date.now() - 60_000) return { ok: false, error: 'A data de envio já passou.' };
@@ -95,7 +95,7 @@ export async function createBroadcast(input: NewBroadcast): Promise<{ ok: true; 
 
 /** Pausa, retoma ou cancela um disparo. */
 export async function setBroadcastStatus(id: string, action: 'pause' | 'resume' | 'cancel'): Promise<ActionResult> {
-  await requirePlatformAdmin();
+  await requireBroadcasts();
   const supabase = await createClient();
   const { error } = await supabase.rpc('broadcast_set_status', { p_id: id, p_action: action });
   if (error) return { ok: false, error: friendlyDbError(error.message) };
@@ -131,7 +131,7 @@ export async function saveBroadcastSettings(values: BroadcastSettingsValues): Pr
  * empresa (o arquivo não passa pelo servidor).
  */
 export async function prepareBroadcastUpload(file: { name: string; mime: string; size: number }): Promise<{ ok: true; media: BroadcastMedia; token: string } | { ok: false; error: string }> {
-  const profile = await requirePlatformAdmin();
+  const profile = await requireBroadcasts();
   if (!profile.company_id) return { ok: false, error: 'Empresa não encontrada.' };
   if (file.size > MAX_MEDIA_BYTES) return { ok: false, error: 'O arquivo passa de 50 MB.' };
   if (file.size <= 0) return { ok: false, error: 'O arquivo está vazio.' };
@@ -145,7 +145,7 @@ export async function prepareBroadcastUpload(file: { name: string; mime: string;
 
 /** Devolve as falhas do disparo para a fila (as que "ficaram enviando" por uma queda não voltam: poderiam duplicar). */
 export async function retryBroadcastFailures(id: string): Promise<{ ok: true; count: number } | { ok: false; error: string }> {
-  await requirePlatformAdmin();
+  await requireBroadcasts();
   const supabase = await createClient();
   const { data, error } = await supabase.rpc('broadcast_retry_failed', { p_id: id });
   if (error) return { ok: false, error: friendlyDbError(error.message) };
@@ -156,7 +156,7 @@ export async function retryBroadcastFailures(id: string): Promise<{ ok: true; co
 
 /** Salva o filtro atual como um público para reutilizar (mesmo nome atualiza o que já existe). */
 export async function saveBroadcastAudience(name: string, filter: BroadcastFilter): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
-  await requirePlatformAdmin();
+  await requireBroadcasts();
   const supabase = await createClient();
   const { data, error } = await supabase.rpc('broadcast_audience_save', { p_name: name, p_filter: filter });
   if (error) return { ok: false, error: friendlyDbError(error.message) };
@@ -165,7 +165,7 @@ export async function saveBroadcastAudience(name: string, filter: BroadcastFilte
 }
 
 export async function deleteBroadcastAudience(id: string): Promise<ActionResult> {
-  await requirePlatformAdmin();
+  await requireBroadcasts();
   const supabase = await createClient();
   const { error } = await supabase.rpc('broadcast_audience_delete', { p_id: id });
   if (error) return { ok: false, error: friendlyDbError(error.message) };
@@ -175,7 +175,7 @@ export async function deleteBroadcastAudience(id: string): Promise<ActionResult>
 
 /** Quem não deve receber disparos (opt-out cadastrado à mão). */
 export async function addBroadcastOptout(phone: string, name: string): Promise<ActionResult> {
-  await requirePlatformAdmin();
+  await requireBroadcasts();
   const supabase = await createClient();
   const { error } = await supabase.rpc('broadcast_optout_add', { p_phone: phone, p_name: name || null });
   if (error) return { ok: false, error: friendlyDbError(error.message) };
@@ -184,7 +184,7 @@ export async function addBroadcastOptout(phone: string, name: string): Promise<A
 }
 
 export async function removeBroadcastOptout(id: string): Promise<ActionResult> {
-  await requirePlatformAdmin();
+  await requireBroadcasts();
   const supabase = await createClient();
   const { error } = await supabase.rpc('broadcast_optout_remove', { p_id: id });
   if (error) return { ok: false, error: friendlyDbError(error.message) };
@@ -194,7 +194,7 @@ export async function removeBroadcastOptout(id: string): Promise<ActionResult> {
 
 /** Cria um gatilho: etiqueta aplicada (envia uma vez a quem recebe a etiqueta) ou aniversário (no dia, no horário). */
 export async function saveBroadcastTrigger(input: TriggerInput): Promise<ActionResult> {
-  await requirePlatformAdmin();
+  await requireBroadcasts();
   const checked = validateTrigger(input);
   if (!checked.ok) return checked;
   const supabase = await createClient();
@@ -218,7 +218,7 @@ export async function saveBroadcastTrigger(input: TriggerInput): Promise<ActionR
 }
 
 export async function setBroadcastTriggerEnabled(id: string, enabled: boolean): Promise<ActionResult> {
-  await requirePlatformAdmin();
+  await requireBroadcasts();
   const supabase = await createClient();
   const { error } = await supabase.rpc('broadcast_trigger_set_enabled', { p_id: id, p_enabled: enabled });
   if (error) return { ok: false, error: friendlyDbError(error.message) };
@@ -227,7 +227,7 @@ export async function setBroadcastTriggerEnabled(id: string, enabled: boolean): 
 }
 
 export async function deleteBroadcastTrigger(id: string): Promise<ActionResult> {
-  await requirePlatformAdmin();
+  await requireBroadcasts();
   const supabase = await createClient();
   const { error } = await supabase.rpc('broadcast_trigger_delete', { p_id: id });
   if (error) return { ok: false, error: friendlyDbError(error.message) };

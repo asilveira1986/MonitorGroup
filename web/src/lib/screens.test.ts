@@ -58,10 +58,20 @@ test('Grupos e Acompanhamento: só administradores por padrão, e o administrado
 
 test('telas só da plataforma não se configuram por pessoa', () => {
   // só da plataforma
-  for (const href of ['/platform', '/logs', '/notificacoes', '/broadcasts']) {
+  for (const href of ['/platform', '/logs', '/notificacoes']) {
     assert.equal(canAccessScreen(href, { ...admin, screenAccess: { [href]: true } }, {}), false, href);
     assert.equal(canAccessScreen(href, platform, {}), true, href);
   }
+});
+
+test('Disparos: padrão só da plataforma; o administrador libera pessoa a pessoa', () => {
+  assert.equal(canAccessScreen('/broadcasts', platform, {}), true);
+  assert.equal(canAccessScreen('/broadcasts', admin, {}), false, 'nem o administrador da empresa tem por padrão');
+  assert.equal(canAccessScreen('/broadcasts', agent, {}), false);
+  assert.equal(canAccessScreen('/broadcasts', { ...agent, screenAccess: { '/broadcasts': true } }, {}), true);
+  assert.equal(canAccessScreen('/broadcasts', { ...admin, screenAccess: { '/broadcasts': true } }, {}), true);
+  // a liberação some quando o administrador bloqueia de novo
+  assert.equal(canAccessScreen('/broadcasts', { ...agent, screenAccess: { '/broadcasts': false } }, {}), false);
 });
 
 test('Configurações nunca some para administrador, mesmo bloqueada', () => {
@@ -82,10 +92,13 @@ test('parseScreenAccess: só entradas booleanas de telas configuráveis', () => 
 
 test('screenAccessOverrides: guarda só o que difere do padrão da pessoa; tudo igual volta ao padrão', () => {
   // atendente: padrão vê tudo que não é fixo
-  const all = Object.fromEntries(EDITABLE_SCREENS.map((s) => [s.href, true]));
-  // (Grupos e Acompanhamento: o atendente não tem por padrão, então marcar é liberar)
+  // (Grupos, Acompanhamento e Disparos: o atendente não tem por padrão, então marcar é liberar)
+  const all = { ...Object.fromEntries(EDITABLE_SCREENS.map((s) => [s.href, true])), '/broadcasts': false };
   const base = { ...all, '/groups': false, '/acompanhamento': false };
   assert.equal(screenAccessOverrides(base, agent, {}), null);
+  // liberar Disparos para o atendente é guardado; para o administrador também (ele não tem por padrão)
+  assert.deepEqual(screenAccessOverrides({ ...base, '/broadcasts': true }, agent, {}), { '/broadcasts': true });
+  assert.deepEqual(screenAccessOverrides({ ...base, '/groups': true, '/acompanhamento': true, '/broadcasts': true }, admin, {}), { '/broadcasts': true });
   // administrador: Grupos e Acompanhamento sempre ligados, nada a guardar
   assert.equal(screenAccessOverrides({ ...base, '/groups': true, '/acompanhamento': true }, admin, {}), null);
   // (atendente não tem Grupos nem Acompanhamento por padrão: marcá-los é uma liberação)

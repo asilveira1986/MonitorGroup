@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { CustomerTag } from '@/components/customer-tags';
 import { Card, EmptyState, PageHeader } from '@/components/ui';
-import { requirePlatformAdmin } from '@/lib/auth';
+import { requireBroadcasts } from '@/lib/auth';
 import type { BroadcastTrigger } from '@/lib/broadcast';
 import { appSettings } from '@/lib/app-settings';
 import { createClient } from '@/lib/supabase/server';
@@ -17,7 +17,7 @@ export const metadata: Metadata = { title: 'Monitor Group · Gatilhos de disparo
  * que a regra vale para alguém, o sistema cria um envio normal (com o mesmo ritmo e o opt-out dos disparos).
  */
 export default async function TriggersPage() {
-  await requirePlatformAdmin();
+  await requireBroadcasts();
   const supabase = await createClient();
   const [triggers, tags, instances, birthdays, settings] = await Promise.all([
     supabase.from('broadcast_triggers').select('*').order('created_at', { ascending: false }),
