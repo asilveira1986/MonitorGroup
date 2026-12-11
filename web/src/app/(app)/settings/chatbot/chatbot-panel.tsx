@@ -1,12 +1,13 @@
 'use client';
 
-import { ArrowDown, ArrowUp, Bot, Plus, Save, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bot, FlaskConical, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { toast } from 'sonner';
 import { Badge, Button, Card, CardHeader, EmptyState, Field, Input, Select, Textarea, Toggle } from '@/components/ui';
 import { DEFAULTS, KIND_LABEL, MAX_OPTIONS, MENU_STYLE_LABEL, emptyOption, previewMenu, type ChatbotMenuStyle, type ChatbotOptionKind, type ChatbotOptionValue } from '@/lib/chatbot';
 import { timeAgo } from '@/lib/format';
-import { saveChatbot } from './actions';
+import { saveChatbot, startChatbotTest } from './actions';
 
 export type ChatbotSettingsItem = {
   enabled: boolean;
@@ -19,6 +20,7 @@ export type ChatbotSettingsItem = {
   max_invalid: number;
 };
 export type ChatbotOptionItem = { id: string; label: string; kind: ChatbotOptionKind; sector_id: string | null; reply: string; enabled: boolean };
+export type ChatbotTestItem = { id: string; phone: string; status: 'pending' | 'active' | 'expired' | 'failed'; error: string | null; created_at: string; expires_at: string | null; live: boolean };
 export type ChatbotSessionItem = {
   chat_id: string;
   status: 'menu' | 'handoff';
@@ -34,13 +36,17 @@ export function ChatbotPanel({
   options: initial,
   sectors,
   sessions,
+  tests,
 }: {
   isAdmin: boolean;
   settings: ChatbotSettingsItem | null;
   options: ChatbotOptionItem[];
   sectors: { id: string; name: string }[];
   sessions: ChatbotSessionItem[];
+  tests: ChatbotTestItem[];
 }) {
+  const router = useRouter();
+  const [testPhone, setTestPhone] = useState('');
   const [enabled, setEnabled] = useState(settings?.enabled ?? false);
   const [menuStyle, setMenuStyle] = useState<ChatbotMenuStyle>(settings?.menu_style === 'poll' ? 'poll' : 'numbered');
   const [welcome, setWelcome] = useState(settings?.welcome_message ?? DEFAULTS.welcomeMessage);
@@ -68,6 +74,13 @@ export function ChatbotPanel({
       const res = await saveChatbot({ enabled, menuStyle, welcomeMessage: welcome, menuPrompt: prompt, invalidMessage: invalid, handoffMessage: handoff, resetHours: reset, maxInvalid, options });
       if (!res.ok) return void toast.error(res.error);
       toast.success(enabled ? 'Chatbot salvo e ligado' : 'Chatbot salvo (desligado)');
+    });
+
+  const sendTest = () =>
+    startTransition(async () => {
+      const res = await startChatbotTest(testPhone);
+      if (!res.ok) return void toast.error(res.error);
+      toast.success('Teste pedido: a mensagem de convite chega em instantes');
     });
 
   const dis = pending || !isAdmin;
@@ -218,6 +231,54 @@ export function ChatbotPanel({
             <Save className="h-4 w-4" /> Salvar chatbot
           </Button>
         </div>
+      )}
+
+      {isAdmin && (
+        <Card>
+          <CardHeader
+            title={
+              <>
+                <FlaskConical className="h-4 w-4" aria-hidden /> Testar o chatbot
+              </>
+            }
+            description="Teste no seu próprio WhatsApp sem ligar o chatbot para os clientes. Informe o seu número: você recebe uma mensagem de convite e, respondendo qualquer coisa, o chatbot atende só você, por 30 minutos, com a configuração salva. Nenhum setor é avisado. Salve as alterações antes de testar."
+          />
+          <div className="space-y-3 px-4 pb-4 pt-3 sm:px-5 sm:pb-5">
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-[14rem] flex-1">
+                <Field label="Seu número de WhatsApp (com DDD)">
+                  <Input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} inputMode="tel" placeholder="(11) 99999-0000" disabled={pending} />
+                </Field>
+              </div>
+              <Button variant="secondary" onClick={sendTest} disabled={pending || !testPhone.trim()}>
+                <FlaskConical className="h-4 w-4" /> Enviar teste
+              </Button>
+              <Button variant="ghost" onClick={() => router.refresh()} aria-label="Atualizar a situação dos testes">
+                <RefreshCw className="h-4 w-4" />
+              </Button>
+            </div>
+            {tests.length > 0 && (
+              <ul className="divide-y divide-line">
+                {tests.map((t) => {
+                  const live = t.live;
+                  const label = t.status === 'pending' ? 'Enviando…' : t.status === 'failed' ? 'Falhou' : live ? 'Em andamento' : 'Encerrado';
+                  return (
+                    <li key={t.id} className="flex flex-wrap items-center gap-3 py-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm text-ink">{t.phone}</p>
+                        <p className="text-xs text-ink-2">
+                          {timeAgo(t.created_at)}
+                          {t.error ? ` · ${t.error}` : ''}
+                        </p>
+                      </div>
+                      <Badge tone={t.status === 'failed' ? 'critical' : live ? 'good' : 'neutral'}>{label}</Badge>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </Card>
       )}
 
       <Card>

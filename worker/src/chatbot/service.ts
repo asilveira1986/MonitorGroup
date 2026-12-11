@@ -11,6 +11,8 @@ export type ChatbotMessage = {
   /** texto da mensagem; null quando não é texto (áudio, imagem, arquivo...) */
   text: string | null;
   sentAt: Date;
+  /** conversa de um número em teste (0242): vale mesmo com o chatbot desligado e não avisa nenhum setor */
+  test?: boolean;
 };
 
 const HOUR = 3_600_000;
@@ -84,16 +86,19 @@ export function createChatbot(deps: { store: ChatbotStore; sender: ChatbotSender
     const base = option?.reply.trim() || s.handoffMessage;
     await send(m, fillVars(base, { nome: m.clientName, setor: sector ?? 'responsável' }));
     await store.saveSession({ chatId: m.chatId, companyId: m.companyId, status: 'handoff', invalidCount: 0, option, at: now() });
-    await store
-      .createHandoffAlert({
-        companyId: m.companyId,
-        instanceId: m.instanceId,
-        chatId: m.chatId,
-        sectorId: option?.sectorId ?? null,
-        title: sector ? `Chatbot: cliente aguarda o setor ${sector}` : 'Chatbot: cliente pediu um atendente',
-        description: `${m.clientName ?? 'Um cliente'} escolheu "${option?.label ?? 'falar com um atendente'}" no atendimento automático.`,
-      })
-      .catch((err) => logger.warn({ err }, 'falha ao avisar o setor do direcionamento do chatbot'));
+    // no teste, nenhum setor é avisado
+    if (!m.test) {
+      await store
+        .createHandoffAlert({
+          companyId: m.companyId,
+          instanceId: m.instanceId,
+          chatId: m.chatId,
+          sectorId: option?.sectorId ?? null,
+          title: sector ? `Chatbot: cliente aguarda o setor ${sector}` : 'Chatbot: cliente pediu um atendente',
+          description: `${m.clientName ?? 'Um cliente'} escolheu "${option?.label ?? 'falar com um atendente'}" no atendimento automático.`,
+        })
+        .catch((err) => logger.warn({ err }, 'falha ao avisar o setor do direcionamento do chatbot'));
+    }
     logger.info({ chat: m.chatId, option: option?.label ?? null }, 'chatbot direcionou a conversa');
   }
 
@@ -103,10 +108,14 @@ export function createChatbot(deps: { store: ChatbotStore; sender: ChatbotSender
    */
   async function handleMessage(m: ChatbotMessage): Promise<boolean> {
     const s = await store.getSettings(m.companyId);
-    if (!s || !s.enabled || s.options.length === 0) return false;
+    if (!s || s.options.length === 0) return false;
+    // número em teste (0242): o chatbot responde a ele mesmo desligado
+    const test = await store.hasActiveTest(m.companyId, m.chatId);
+    if (!s.enabled && !test) return false;
+    if (test) m = { ...m, test: true };
 
-    // já há uma pessoa atendendo: o robô não se mete
-    const chat = await store.getChatState(m.chatId);
+    // já há uma pessoa atendendo: o robô não se mete (no teste, o número do administrador pode ter responsável)
+    const chat = test ? null : await store.getChatState(m.chatId);
     if (chat?.assignedTo && !chat.closedAt) return false;
 
     const session = await store.getSession(m.chatId);
@@ -162,10 +171,12 @@ export function createChatbot(deps: { store: ChatbotStore; sender: ChatbotSender
     const poll = await store.getPoll(v.pollWaId);
     if (!poll) return false;
     const s = await store.getSettings(poll.companyId);
-    if (!s || !s.enabled || s.options.length === 0) return false;
-    const chat = await store.getChatState(poll.chatId);
+    if (!s || s.options.length === 0) return false;
+    const test = await store.hasActiveTest(poll.companyId, poll.chatId);
+    if (!s.enabled && !test) return false;
+    const chat = test ? null : await store.getChatState(poll.chatId);
     if (chat?.assignedTo && !chat.closedAt) return false;
-    const m: ChatbotMessage = { companyId: poll.companyId, instanceId: poll.instanceId, chatId: poll.chatId, jid: poll.jid, clientName: v.voterName, text: null, sentAt: now() };
+    const m: ChatbotMessage = { companyId: poll.companyId, instanceId: poll.instanceId, chatId: poll.chatId, jid: poll.jid, clientName: v.voterName, text: null, sentAt: now(), ...(test ? { test: true } : {}) };
     const session = await store.getSession(poll.chatId);
     const expired = !session || now().getTime() - session.updatedAt.getTime() >= s.resetHours * HOUR;
     if (expired) {
@@ -179,7 +190,58 @@ export function createChatbot(deps: { store: ChatbotStore; sender: ChatbotSender
     return choose(m, s, option);
   }
 
-  return { handleMessage, handleVote };
+  const TEST_MINUTES = 30;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let running = false;
+
+  /**
+   * Atende os pedidos de teste (0242): manda o convite ao número e libera o chatbot, só para ele, por 30 minutos.
+   * Usa a configuração salva; sem opções cadastradas, o teste falha com o motivo.
+   */
+  async function runTests(): Promise<void> {
+    if (running) return;
+    running = true;
+    try {
+      for (const t of await store.listPendingTests()) {
+        try {
+          const s = await store.getSettings(t.companyId);
+          if (!s || s.options.length === 0) {
+            await store.markTest(t.id, 'failed', { error: 'Salve o chatbot com ao menos uma opção ligada antes de testar.' });
+            continue;
+          }
+          await store.resetSessionsByPhone(t.companyId, t.phone);
+          await sender.sendText({
+            instanceId: t.instanceId,
+            jid: `${t.phone}@s.whatsapp.net`,
+            text: `Teste do chatbot: responda com qualquer mensagem (por exemplo, "oi") para ver o atendimento como o cliente vê. O teste vale por ${TEST_MINUTES} minutos e só para este número.`,
+          });
+          await store.markTest(t.id, 'active', { expiresAt: new Date(now().getTime() + TEST_MINUTES * 60_000) });
+          logger.info({ phone: t.phone }, 'teste do chatbot iniciado');
+        } catch (err) {
+          logger.warn({ err }, 'falha ao iniciar o teste do chatbot');
+          await store.markTest(t.id, 'failed', { error: err instanceof Error ? err.message : 'Não foi possível enviar a mensagem de teste.' }).catch(() => undefined);
+        }
+      }
+    } catch (err) {
+      logger.error({ err }, 'falha no verificador de testes do chatbot');
+    } finally {
+      running = false;
+    }
+  }
+
+  return {
+    handleMessage,
+    handleVote,
+    runTests,
+    start() {
+      if (timer) return;
+      timer = setInterval(() => void runTests(), 4000);
+    },
+    stop() {
+      if (timer) clearInterval(timer);
+      timer = null;
+    },
+  };
 }
 
 export type ChatbotService = ReturnType<typeof createChatbot>;

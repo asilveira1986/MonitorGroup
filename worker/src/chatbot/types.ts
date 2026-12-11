@@ -68,7 +68,15 @@ export interface ChatbotStore {
   /** guarda a enquete enviada: a chave para ler os votos depois */
   savePoll(p: { pollWaId: string; companyId: string; chatId: string; instanceId: string; jid: string; optionIds: string[]; message: string }): Promise<void>;
   getPoll(pollWaId: string): Promise<ChatbotPoll | null>;
+  /** esta conversa é de um número em teste (0242)? o chatbot responde a ela mesmo desligado */
+  hasActiveTest(companyId: string, chatId: string): Promise<boolean>;
+  listPendingTests(): Promise<ChatbotTest[]>;
+  /** zera o ponto da conversa desse número, para o teste começar do menu */
+  resetSessionsByPhone(companyId: string, phone: string): Promise<void>;
+  markTest(id: string, status: 'active' | 'failed', info: { error?: string; expiresAt?: Date }): Promise<void>;
 }
+
+export type ChatbotTest = { id: string; companyId: string; instanceId: string; phone: string };
 
 export type ChatbotPoll = { pollWaId: string; companyId: string; chatId: string; instanceId: string; jid: string; optionIds: string[] };
 

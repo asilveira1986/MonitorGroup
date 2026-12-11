@@ -72,7 +72,8 @@ async function main() {
   const closingFlow = createWorkerClosing(manager);
   manager.setClosing(closingFlow);
   // chatbot de atendimento (0240): desligado por padrão, não faz nada até um administrador ligar
-  manager.setChatbot(createWorkerChatbot(manager));
+  const chatbot = createWorkerChatbot(manager);
+  manager.setChatbot(chatbot);
   // disparos em massa (0150): agendados e enviados no painel, enviados aqui com ritmo controlado
   const broadcast = createWorkerBroadcast(manager);
   manager.setBroadcast(broadcast);
@@ -140,6 +141,7 @@ async function main() {
     logger.info({ signal }, 'encerrando o worker');
     automation.stop();
     closingFlow.stop();
+    chatbot.stop();
     broadcast.stop();
     await manager.shutdown().catch(() => {});
     await db.rpc('release_worker_lock', { p_holder: workerId }).then(() => undefined, () => undefined);
@@ -158,6 +160,7 @@ async function main() {
   await manager.init();
   automation.start();
   closingFlow.start();
+  chatbot.start();
   void broadcast.start();
   // avisos no WhatsApp da equipe: compromissos e demandas (0106)
   startTeamWhatsApp();

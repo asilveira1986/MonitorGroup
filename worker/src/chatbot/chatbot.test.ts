@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { asksForMenu, createChatbot, fillVars, matchOption, menuText, type ChatbotMessage } from './service.js';
-import type { ChatState, ChatbotOption, ChatbotPoll, ChatbotSession, ChatbotSettings, ChatbotStore, HandoffAlert } from './types.js';
+import type { ChatbotTest, ChatState, ChatbotOption, ChatbotPoll, ChatbotSession, ChatbotSettings, ChatbotStore, HandoffAlert } from './types.js';
 
 const OPTIONS: ChatbotOption[] = [
   { id: 'o1', label: 'Financeiro', kind: 'sector', sectorId: 's1', sectorName: 'Financeiro', reply: '' },
@@ -22,7 +22,8 @@ const SETTINGS: ChatbotSettings = {
   options: OPTIONS,
 };
 
-function setup(over: { settings?: ChatbotSettings | null; chat?: ChatState | null } = {}) {
+function setup(over: { settings?: ChatbotSettings | null; chat?: ChatState | null; testActive?: boolean; pending?: ChatbotTest[] } = {}) {
+  const marks: { id: string; status: string; error?: string }[] = [];
   const sent: string[] = [];
   const polls: { question: string; options: string[] }[] = [];
   const savedPolls = new Map<string, ChatbotPoll>();
@@ -39,6 +40,10 @@ function setup(over: { settings?: ChatbotSettings | null; chat?: ChatState | nul
     createHandoffAlert: async (a) => void alerts.push(a),
     savePoll: async (p) => void savedPolls.set(p.pollWaId, { pollWaId: p.pollWaId, companyId: p.companyId, chatId: p.chatId, instanceId: p.instanceId, jid: p.jid, optionIds: p.optionIds }),
     getPoll: async (id) => savedPolls.get(id) ?? null,
+    hasActiveTest: async () => over.testActive ?? false,
+    listPendingTests: async () => over.pending ?? [],
+    resetSessionsByPhone: async () => undefined,
+    markTest: async (id, status, info) => void marks.push({ id, status, error: info.error }),
   };
   const bot = createChatbot({
     store,
@@ -50,7 +55,7 @@ function setup(over: { settings?: ChatbotSettings | null; chat?: ChatState | nul
     now: () => clock,
   });
   const msg = (text: string | null): ChatbotMessage => ({ companyId: 'c1', instanceId: 'i1', chatId: 'chat1', jid: '5511@s.whatsapp.net', clientName: 'Maria Silva', text, sentAt: clock });
-  return { bot, sent, polls, alerts, sessions, msg, advance: (h: number) => (clock = new Date(clock.getTime() + h * 3_600_000)) };
+  return { bot, sent, polls, marks, alerts, sessions, msg, advance: (h: number) => (clock = new Date(clock.getTime() + h * 3_600_000)) };
 }
 
 test('matchOption aceita número, texto e ignora acento', () => {
@@ -192,4 +197,32 @@ test('enquete: voto sem enquete conhecida, desligado ou com o menu alterado não
   assert.equal(await off.bot.handleVote({ pollWaId: 'poll1', optionIndex: 0, voterName: null }), false);
   await t.bot.handleMessage(t.msg('oi'));
   assert.equal(await t.bot.handleVote({ pollWaId: 'poll1', optionIndex: 7, voterName: null }), false);
+});
+
+test('teste: o número em teste recebe o chatbot mesmo desligado, sem avisar o setor e sem olhar o responsável', async () => {
+  const t = setup({ settings: { ...SETTINGS, enabled: false }, testActive: true, chat: { assignedTo: 'u1', closedAt: null } });
+  assert.equal(await t.bot.handleMessage(t.msg('oi')), true);
+  assert.match(t.sent[0]!, /Escolha uma opção/);
+  await t.bot.handleMessage(t.msg('1'));
+  assert.equal(t.sessions.get('chat1')?.status, 'handoff');
+  assert.equal(t.alerts.length, 0);
+});
+
+test('teste: quem não está em teste continua sem resposta com o chatbot desligado', async () => {
+  const t = setup({ settings: { ...SETTINGS, enabled: false }, testActive: false });
+  assert.equal(await t.bot.handleMessage(t.msg('oi')), false);
+  assert.equal(t.sent.length, 0);
+});
+
+test('teste: runTests manda o convite e ativa; sem opções, falha com o motivo', async () => {
+  const pending = [{ id: 't1', companyId: 'c1', instanceId: 'i1', phone: '5511999990000' }];
+  const ok = setup({ settings: { ...SETTINGS, enabled: false }, pending });
+  await ok.bot.runTests();
+  assert.match(ok.sent[0]!, /^Teste do chatbot/);
+  assert.deepEqual(ok.marks.map((m) => m.status), ['active']);
+  const empty = setup({ settings: { ...SETTINGS, options: [] }, pending });
+  await empty.bot.runTests();
+  assert.equal(empty.sent.length, 0);
+  assert.equal(empty.marks[0]!.status, 'failed');
+  assert.match(empty.marks[0]!.error!, /ao menos uma opção/);
 });
