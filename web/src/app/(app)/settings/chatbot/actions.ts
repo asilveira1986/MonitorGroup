@@ -46,6 +46,7 @@ export async function saveChatbot(input: ChatbotInput): Promise<Result> {
     {
       company_id: profile.company_id,
       enabled: v.enabled,
+      menu_style: v.menuStyle,
       welcome_message: v.welcomeMessage,
       menu_prompt: v.menuPrompt,
       invalid_message: v.invalidMessage,

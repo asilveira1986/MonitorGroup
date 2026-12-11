@@ -4,12 +4,13 @@ import { ArrowDown, ArrowUp, Bot, Plus, Save, Trash2 } from 'lucide-react';
 import { useState, useTransition } from 'react';
 import { toast } from 'sonner';
 import { Badge, Button, Card, CardHeader, EmptyState, Field, Input, Select, Textarea, Toggle } from '@/components/ui';
-import { DEFAULTS, KIND_LABEL, MAX_OPTIONS, emptyOption, previewMenu, type ChatbotOptionKind, type ChatbotOptionValue } from '@/lib/chatbot';
+import { DEFAULTS, KIND_LABEL, MAX_OPTIONS, MENU_STYLE_LABEL, emptyOption, previewMenu, type ChatbotMenuStyle, type ChatbotOptionKind, type ChatbotOptionValue } from '@/lib/chatbot';
 import { timeAgo } from '@/lib/format';
 import { saveChatbot } from './actions';
 
 export type ChatbotSettingsItem = {
   enabled: boolean;
+  menu_style?: ChatbotMenuStyle | null;
   welcome_message: string;
   menu_prompt: string;
   invalid_message: string;
@@ -41,6 +42,7 @@ export function ChatbotPanel({
   sessions: ChatbotSessionItem[];
 }) {
   const [enabled, setEnabled] = useState(settings?.enabled ?? false);
+  const [menuStyle, setMenuStyle] = useState<ChatbotMenuStyle>(settings?.menu_style === 'poll' ? 'poll' : 'numbered');
   const [welcome, setWelcome] = useState(settings?.welcome_message ?? DEFAULTS.welcomeMessage);
   const [prompt, setPrompt] = useState(settings?.menu_prompt ?? DEFAULTS.menuPrompt);
   const [invalid, setInvalid] = useState(settings?.invalid_message ?? DEFAULTS.invalidMessage);
@@ -63,7 +65,7 @@ export function ChatbotPanel({
 
   const save = () =>
     startTransition(async () => {
-      const res = await saveChatbot({ enabled, welcomeMessage: welcome, menuPrompt: prompt, invalidMessage: invalid, handoffMessage: handoff, resetHours: reset, maxInvalid, options });
+      const res = await saveChatbot({ enabled, menuStyle, welcomeMessage: welcome, menuPrompt: prompt, invalidMessage: invalid, handoffMessage: handoff, resetHours: reset, maxInvalid, options });
       if (!res.ok) return void toast.error(res.error);
       toast.success(enabled ? 'Chatbot salvo e ligado' : 'Chatbot salvo (desligado)');
     });
@@ -95,7 +97,16 @@ export function ChatbotPanel({
           <Field label="Primeira mensagem">
             <Textarea value={welcome} onChange={(e) => setWelcome(e.target.value)} rows={3} maxLength={1000} disabled={dis} />
           </Field>
-          <Field label="Texto acima do menu">
+          <Field label="Como o menu aparece para o cliente" hint="A enquete é o mais próximo de botões que o WhatsApp permite a números comuns. Em qualquer estilo, digitar o número da opção também funciona.">
+            <Select value={menuStyle} onChange={(e) => setMenuStyle(e.target.value as ChatbotMenuStyle)} disabled={dis}>
+              {(Object.keys(MENU_STYLE_LABEL) as ChatbotMenuStyle[]).map((k) => (
+                <option key={k} value={k}>
+                  {MENU_STYLE_LABEL[k]}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={menuStyle === 'poll' ? 'Pergunta da enquete' : 'Texto acima do menu'}>
             <Input value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={1000} disabled={dis} />
           </Field>
           <Field label="Quando o cliente responde algo que não é uma opção">
@@ -173,11 +184,31 @@ export function ChatbotPanel({
       </Card>
 
       <Card>
-        <CardHeader title="Como o cliente vê" description="Prévia da primeira mensagem, com o menu numerado." />
+        <CardHeader title="Como o cliente vê" description="Prévia da primeira mensagem e do menu, no estilo escolhido." />
         <div className="px-4 pb-4 pt-3 sm:px-5 sm:pb-5">
-          <pre className="max-w-md whitespace-pre-wrap rounded-2xl rounded-tl-sm bg-surface-2 px-3.5 py-2.5 font-sans text-sm text-ink">
-            {previewMenu({ welcomeMessage: welcome, menuPrompt: prompt, options })}
-          </pre>
+          {menuStyle === 'poll' ? (
+            <div className="max-w-md space-y-2">
+              <p className="whitespace-pre-wrap rounded-2xl rounded-tl-sm bg-surface-2 px-3.5 py-2.5 text-sm text-ink">{welcome.replaceAll('{nome}', 'Maria').trim()}</p>
+              <div className="space-y-2.5 rounded-2xl rounded-tl-sm bg-surface-2 px-3.5 py-3 text-sm text-ink">
+                <div>
+                  <p className="font-semibold">{prompt.trim()}</p>
+                  <p className="text-xs text-ink-2">Selecione uma opção</p>
+                </div>
+                {options
+                  .filter((o) => o.enabled && o.label.trim())
+                  .map((o, i) => (
+                    <div key={o.id ?? `p-${i}`} className="flex items-center gap-2.5">
+                      <span aria-hidden className="h-4 w-4 shrink-0 rounded-full border-2 border-ink-2" />
+                      <span>{o.label.trim()}</span>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          ) : (
+            <pre className="max-w-md whitespace-pre-wrap rounded-2xl rounded-tl-sm bg-surface-2 px-3.5 py-2.5 font-sans text-sm text-ink">
+              {previewMenu({ welcomeMessage: welcome, menuPrompt: prompt, options })}
+            </pre>
+          )}
         </div>
       </Card>
 

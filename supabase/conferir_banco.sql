@@ -295,6 +295,7 @@ from (values
   (229, 'Demanda de documento com confirmação (0238)', to_regprocedure('public.confirm_document_demand(uuid,text,timestamptz,text)') is not null),
   (230, 'Disparos liberados por pessoa (0239)', pg_get_functiondef('public.can_use_broadcasts()'::regprocedure) like '%has_screen_access%'),
   (231, 'Chatbot de atendimento, desligado por padrão (0240)', to_regclass('public.chatbot_sessions') is not null),
-  (232, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (232, 'Chatbot: menu em enquete (0241)', to_regclass('public.chatbot_polls') is not null),
+  (233, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

@@ -12,9 +12,13 @@ export type ChatbotOption = {
   reply: string;
 };
 
+export type ChatbotMenuStyle = 'numbered' | 'poll';
+
 export type ChatbotSettings = {
   companyId: string;
   enabled: boolean;
+  /** lista numerada no texto, ou enquete do WhatsApp (o cliente toca na opção) */
+  menuStyle: ChatbotMenuStyle;
   welcomeMessage: string;
   menuPrompt: string;
   invalidMessage: string;
@@ -61,8 +65,15 @@ export interface ChatbotStore {
     at: Date;
   }): Promise<void>;
   createHandoffAlert(a: HandoffAlert): Promise<void>;
+  /** guarda a enquete enviada: a chave para ler os votos depois */
+  savePoll(p: { pollWaId: string; companyId: string; chatId: string; instanceId: string; jid: string; optionIds: string[]; message: string }): Promise<void>;
+  getPoll(pollWaId: string): Promise<ChatbotPoll | null>;
 }
+
+export type ChatbotPoll = { pollWaId: string; companyId: string; chatId: string; instanceId: string; jid: string; optionIds: string[] };
 
 export interface ChatbotSender {
   sendText(req: { instanceId: string; jid: string; text: string }): Promise<string>;
+  /** devolve o id da enquete e a mensagem serializada (para abrir os votos depois) */
+  sendPoll(req: { instanceId: string; jid: string; question: string; options: string[] }): Promise<{ id: string; message: string }>;
 }

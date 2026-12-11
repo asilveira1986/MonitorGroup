@@ -359,7 +359,8 @@ begin
   (229, 'Demanda de documento com confirmação (0238)', to_regprocedure('public.confirm_document_demand(uuid,text,timestamptz,text)') is not null),
   (230, 'Disparos liberados por pessoa (0239)', pg_get_functiondef('public.can_use_broadcasts()'::regprocedure) like '%has_screen_access%'),
   (231, 'Chatbot de atendimento, desligado por padrão (0240)', to_regclass('public.chatbot_sessions') is not null),
-  (232, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (232, 'Chatbot: menu em enquete (0241)', to_regclass('public.chatbot_polls') is not null),
+  (233, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
       ) as t(ord, item, ok)
       where not coalesce(ok, false)
     $q$ into v_fail;
@@ -368,7 +369,7 @@ begin
   end;
   if v_fail is not null then
     insert into public.schema_migrations (version)
-    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225,0226,0227,0228,0229,0230,0231,0232,0233,0234,0235,0236,0237,0238,0239,0240', ',')) v where v < v_fail
+    select v from unnest(string_to_array('0002,0003,0004,0005,0006,0007,0008,0009,0010,0011,0012,0013,0014,0015,0016,0017,0018,0019,0020,0021,0022,0023,0024,0025,0026,0027,0028,0029,0030,0031,0032,0033,0034,0035,0036,0037,0038,0039,0040,0041,0042,0043,0044,0045,0046,0047,0048,0049,0050,0051,0052,0053,0054,0055,0056,0057,0058,0059,0060,0061,0062,0063,0064,0065,0066,0067,0068,0069,0070,0071,0072,0073,0074,0075,0076,0077,0078,0079,0080,0081,0082,0083,0084,0085,0086,0087,0088,0089,0090,0091,0092,0093,0094,0095,0096,0097,0098,0099,0100,0101,0102,0103,0104,0105,0106,0107,0108,0109,0110,0111,0112,0113,0114,0115,0116,0117,0118,0119,0120,0121,0122,0123,0124,0125,0126,0127,0128,0129,0130,0131,0132,0133,0134,0135,0136,0137,0138,0139,0140,0141,0142,0143,0144,0145,0146,0147,0148,0149,0150,0151,0152,0153,0154,0155,0156,0157,0158,0159,0160,0161,0162,0163,0164,0165,0166,0167,0168,0169,0170,0171,0172,0173,0174,0175,0176,0177,0178,0179,0180,0181,0182,0183,0184,0185,0186,0187,0188,0189,0190,0191,0192,0193,0194,0195,0196,0197,0198,0199,0200,0201,0202,0203,0204,0205,0206,0207,0208,0209,0210,0211,0212,0213,0214,0215,0216,0217,0218,0219,0220,0221,0222,0223,0224,0225,0226,0227,0228,0229,0230,0231,0232,0233,0234,0235,0236,0237,0238,0239,0240,0241', ',')) v where v < v_fail
     on conflict do nothing;
   end if;
 end $seed$;
@@ -31046,6 +31047,36 @@ create policy chatbot_sessions_read on public.chatbot_sessions for select
 $mig0240$);
 commit;
 
+-- >>>>>>>>>>>>>>>>>>>> 0241_chatbot_poll.sql <<<<<<<<<<<<<<<<<<<<
+select public._apply_migration('0241', $mig0241$
+-- =====================================================================
+-- Chatbot de atendimento: menu em enquete do WhatsApp (o cliente toca na opção, sem digitar).
+--
+--  * chatbot_settings.menu_style: 'numbered' (lista numerada no texto, o padrão: nada muda) ou 'poll' (enquete).
+--  * chatbot_polls: cada enquete enviada (id no WhatsApp, conversa, opções na ordem e a mensagem serializada, a chave
+--    para decifrar os votos). Só o worker grava e lê (chave de serviço); sem política, o painel não enxerga.
+-- Segue desligado por padrão e continua valendo o número digitado como reserva.
+-- =====================================================================
+
+alter table public.chatbot_settings add column if not exists menu_style text not null default 'numbered';
+alter table public.chatbot_settings drop constraint if exists chatbot_settings_menu_style_check;
+alter table public.chatbot_settings add constraint chatbot_settings_menu_style_check check (menu_style in ('numbered', 'poll'));
+
+create table if not exists public.chatbot_polls (
+  poll_wa_id   text primary key,
+  company_id   uuid not null references public.companies(id) on delete cascade,
+  chat_id      uuid not null references public.private_chats(id) on delete cascade,
+  instance_id  uuid not null references public.whatsapp_instances(id) on delete cascade,
+  jid          text not null,
+  option_ids   uuid[] not null default '{}',
+  poll_message text,
+  created_at   timestamptz not null default now()
+);
+create index if not exists chatbot_polls_chat_idx on public.chatbot_polls (chat_id, created_at desc);
+alter table public.chatbot_polls enable row level security;
+$mig0241$);
+commit;
+
 -- segurança (0095): reaplica a trava de acesso sem login, também nas funções criadas acima
 do $lock$ begin if to_regprocedure('public.lock_down_public_access()') is not null then perform public.lock_down_public_access(); end if; end $lock$;
 commit;
@@ -31349,6 +31380,7 @@ from (values
   (229, 'Demanda de documento com confirmação (0238)', to_regprocedure('public.confirm_document_demand(uuid,text,timestamptz,text)') is not null),
   (230, 'Disparos liberados por pessoa (0239)', pg_get_functiondef('public.can_use_broadcasts()'::regprocedure) like '%has_screen_access%'),
   (231, 'Chatbot de atendimento, desligado por padrão (0240)', to_regclass('public.chatbot_sessions') is not null),
-  (232, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (232, 'Chatbot: menu em enquete (0241)', to_regclass('public.chatbot_polls') is not null),
+  (233, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 ) as t(ord, item, ok)
 order by ord;

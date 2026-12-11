@@ -35,6 +35,14 @@ test('rejeita o que está errado', () => {
   assert.equal(bad({ options: Array.from({ length: 10 }, (_, i) => ({ label: `O${i}`, kind: 'human' })) }).ok, false);
 });
 
+test('estilo do menu: numerada por padrão, enquete aceita, outro valor recusado', () => {
+  const r = validateChatbot(base());
+  assert.ok(r.ok && r.value.menuStyle === 'numbered');
+  const p = validateChatbot({ ...base(), menuStyle: 'poll' });
+  assert.ok(p.ok && p.value.menuStyle === 'poll');
+  assert.equal(validateChatbot({ ...base(), menuStyle: 'botoes' }).ok, false);
+});
+
 test('desligado pode ficar sem opções (rascunho)', () => {
   assert.ok(validateChatbot({ ...base(), enabled: false, options: [] }).ok);
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { asksForMenu, createChatbot, fillVars, matchOption, menuText, type ChatbotMessage } from './service.js';
-import type { ChatState, ChatbotOption, ChatbotSession, ChatbotSettings, ChatbotStore, HandoffAlert } from './types.js';
+import type { ChatState, ChatbotOption, ChatbotPoll, ChatbotSession, ChatbotSettings, ChatbotStore, HandoffAlert } from './types.js';
 
 const OPTIONS: ChatbotOption[] = [
   { id: 'o1', label: 'Financeiro', kind: 'sector', sectorId: 's1', sectorName: 'Financeiro', reply: '' },
@@ -12,6 +12,7 @@ const OPTIONS: ChatbotOption[] = [
 const SETTINGS: ChatbotSettings = {
   companyId: 'c1',
   enabled: true,
+  menuStyle: 'numbered',
   welcomeMessage: 'Olá, {nome}!',
   menuPrompt: 'Escolha uma opção:',
   invalidMessage: 'Não entendi.',
@@ -23,6 +24,8 @@ const SETTINGS: ChatbotSettings = {
 
 function setup(over: { settings?: ChatbotSettings | null; chat?: ChatState | null } = {}) {
   const sent: string[] = [];
+  const polls: { question: string; options: string[] }[] = [];
+  const savedPolls = new Map<string, ChatbotPoll>();
   const alerts: HandoffAlert[] = [];
   const sessions = new Map<string, ChatbotSession & { option?: string | null }>();
   let clock = new Date('2026-12-11T12:00:00Z');
@@ -34,15 +37,20 @@ function setup(over: { settings?: ChatbotSettings | null; chat?: ChatState | nul
       sessions.set(s.chatId, { chatId: s.chatId, status: s.status, invalidCount: s.invalidCount, updatedAt: s.at, option: s.option?.label ?? null });
     },
     createHandoffAlert: async (a) => void alerts.push(a),
+    savePoll: async (p) => void savedPolls.set(p.pollWaId, { pollWaId: p.pollWaId, companyId: p.companyId, chatId: p.chatId, instanceId: p.instanceId, jid: p.jid, optionIds: p.optionIds }),
+    getPoll: async (id) => savedPolls.get(id) ?? null,
   };
   const bot = createChatbot({
     store,
-    sender: { sendText: async (r) => (sent.push(r.text), 'id') },
+    sender: {
+      sendText: async (r) => (sent.push(r.text), 'id'),
+      sendPoll: async (r) => (polls.push({ question: r.question, options: r.options }), sent.push(`[enquete] ${r.question}`), { id: `poll${polls.length}`, message: '{}' }),
+    },
     logger: { info() {}, warn() {}, error() {} },
     now: () => clock,
   });
   const msg = (text: string | null): ChatbotMessage => ({ companyId: 'c1', instanceId: 'i1', chatId: 'chat1', jid: '5511@s.whatsapp.net', clientName: 'Maria Silva', text, sentAt: clock });
-  return { bot, sent, alerts, sessions, msg, advance: (h: number) => (clock = new Date(clock.getTime() + h * 3_600_000)) };
+  return { bot, sent, polls, alerts, sessions, msg, advance: (h: number) => (clock = new Date(clock.getTime() + h * 3_600_000)) };
 }
 
 test('matchOption aceita número, texto e ignora acento', () => {
@@ -134,4 +142,54 @@ test('"0" mostra o menu de novo', async () => {
   await t.bot.handleMessage(t.msg('0'));
   assert.match(t.sent.at(-1)!, /^Escolha uma opção:/);
   assert.equal(t.sessions.get('chat1')?.invalidCount, 0);
+});
+
+const POLL: ChatbotSettings = { ...SETTINGS, menuStyle: 'poll' };
+
+test('enquete: boas-vindas em texto e o menu como enquete', async () => {
+  const t = setup({ settings: POLL });
+  await t.bot.handleMessage(t.msg('oi'));
+  assert.deepEqual(t.sent, ['Olá, Maria!', '[enquete] Escolha uma opção:']);
+  assert.deepEqual(t.polls[0]!.options, ['Financeiro', 'Horário de atendimento', 'Falar com atendente']);
+});
+
+test('enquete: o voto direciona para o setor, igual ao número digitado', async () => {
+  const t = setup({ settings: POLL });
+  await t.bot.handleMessage(t.msg('oi'));
+  assert.equal(await t.bot.handleVote({ pollWaId: 'poll1', optionIndex: 0, voterName: 'Maria Silva' }), true);
+  assert.equal(t.sent.at(-1), 'Avisamos o setor Financeiro.');
+  assert.equal(t.sessions.get('chat1')?.status, 'handoff');
+  assert.equal(t.alerts[0]!.sectorId, 's1');
+  // voto repetido (ou antigo) depois de direcionada: ignorado
+  const before = t.sent.length;
+  assert.equal(await t.bot.handleVote({ pollWaId: 'poll1', optionIndex: 2, voterName: null }), false);
+  assert.equal(t.sent.length, before);
+});
+
+test('enquete: opção de mensagem responde e envia a enquete de novo', async () => {
+  const t = setup({ settings: POLL });
+  await t.bot.handleMessage(t.msg('oi'));
+  await t.bot.handleVote({ pollWaId: 'poll1', optionIndex: 1, voterName: null });
+  assert.equal(t.sent.at(-2), 'Atendemos de segunda a sexta, das 8h às 18h.');
+  assert.equal(t.sent.at(-1), '[enquete] Escolha uma opção:');
+  assert.equal(t.polls.length, 2);
+  assert.equal(t.sessions.get('chat1')?.status, 'menu');
+});
+
+test('enquete: texto inválido reenvia o aviso e a enquete; número digitado continua valendo', async () => {
+  const t = setup({ settings: POLL });
+  await t.bot.handleMessage(t.msg('oi'));
+  await t.bot.handleMessage(t.msg('blá'));
+  assert.deepEqual(t.sent.slice(-2), ['Não entendi.', '[enquete] Escolha uma opção:']);
+  await t.bot.handleMessage(t.msg('1'));
+  assert.equal(t.sessions.get('chat1')?.status, 'handoff');
+});
+
+test('enquete: voto sem enquete conhecida, desligado ou com o menu alterado não faz nada', async () => {
+  const t = setup({ settings: POLL });
+  assert.equal(await t.bot.handleVote({ pollWaId: 'nenhuma', optionIndex: 0, voterName: null }), false);
+  const off = setup({ settings: { ...POLL, enabled: false } });
+  assert.equal(await off.bot.handleVote({ pollWaId: 'poll1', optionIndex: 0, voterName: null }), false);
+  await t.bot.handleMessage(t.msg('oi'));
+  assert.equal(await t.bot.handleVote({ pollWaId: 'poll1', optionIndex: 7, voterName: null }), false);
 });

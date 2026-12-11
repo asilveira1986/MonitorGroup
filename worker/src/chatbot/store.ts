@@ -1,5 +1,5 @@
 import { db } from '../db.js';
-import type { ChatState, ChatbotOption, ChatbotSession, ChatbotSettings, ChatbotStore } from './types.js';
+import type { ChatState, ChatbotMenuStyle, ChatbotOption, ChatbotPoll, ChatbotSession, ChatbotSettings, ChatbotStore } from './types.js';
 
 type SettingsRow = {
   company_id: string;
@@ -8,6 +8,7 @@ type SettingsRow = {
   menu_prompt: string;
   invalid_message: string;
   handoff_message: string;
+  menu_style?: ChatbotMenuStyle | null;
   reset_hours: number;
   max_invalid: number;
 };
@@ -45,6 +46,7 @@ export function createSupabaseChatbotStore(): ChatbotStore {
           value = {
             companyId,
             enabled: true,
+            menuStyle: row.menu_style === 'poll' ? 'poll' : 'numbered',
             welcomeMessage: row.welcome_message,
             menuPrompt: row.menu_prompt,
             invalidMessage: row.invalid_message,
@@ -120,5 +122,23 @@ export function createSupabaseChatbotStore(): ChatbotStore {
       });
       if (error) throw new Error(`chatbot alert: ${error.message}`);
     },
+    async savePoll(p) {
+      const { error } = await db.from('chatbot_polls').upsert(
+        { poll_wa_id: p.pollWaId, company_id: p.companyId, chat_id: p.chatId, instance_id: p.instanceId, jid: p.jid, option_ids: p.optionIds, poll_message: p.message },
+        { onConflict: 'poll_wa_id' },
+      );
+      if (error) throw new Error(`chatbot poll: ${error.message}`);
+    },
+    async getPoll(pollWaId) {
+      const { data } = await db.from('chatbot_polls').select('poll_wa_id, company_id, chat_id, instance_id, jid, option_ids').eq('poll_wa_id', pollWaId).maybeSingle();
+      const r = data as { poll_wa_id: string; company_id: string; chat_id: string; instance_id: string; jid: string; option_ids: string[] } | null;
+      return r ? ({ pollWaId: r.poll_wa_id, companyId: r.company_id, chatId: r.chat_id, instanceId: r.instance_id, jid: r.jid, optionIds: r.option_ids ?? [] } satisfies ChatbotPoll) : null;
+    },
   };
+}
+
+/** Mensagem da enquete guardada (BufferJSON) pelo id: a chave para abrir os votos. */
+export async function loadChatbotPollMessage(pollWaId: string): Promise<string | null> {
+  const { data } = await db.from('chatbot_polls').select('poll_message').eq('poll_wa_id', pollWaId).maybeSingle();
+  return (data as { poll_message: string | null } | null)?.poll_message ?? null;
 }
