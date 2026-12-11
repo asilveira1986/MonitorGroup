@@ -1,0 +1,124 @@
+import { db } from '../db.js';
+import type { ChatState, ChatbotOption, ChatbotSession, ChatbotSettings, ChatbotStore } from './types.js';
+
+type SettingsRow = {
+  company_id: string;
+  enabled: boolean;
+  welcome_message: string;
+  menu_prompt: string;
+  invalid_message: string;
+  handoff_message: string;
+  reset_hours: number;
+  max_invalid: number;
+};
+type OptionRow = {
+  id: string;
+  label: string;
+  kind: ChatbotOption['kind'];
+  sector_id: string | null;
+  reply: string;
+  sectors?: { name: string } | null;
+};
+
+const CACHE_MS = 30_000;
+
+/** Chatbot sobre o Supabase. Qualquer erro (inclusive o script 0240 não rodado) vale como "desligado". */
+export function createSupabaseChatbotStore(): ChatbotStore {
+  const cache = new Map<string, { at: number; value: ChatbotSettings | null }>();
+
+  return {
+    async getSettings(companyId) {
+      const hit = cache.get(companyId);
+      if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
+      let value: ChatbotSettings | null = null;
+      const { data, error } = await db.from('chatbot_settings').select('*').eq('company_id', companyId).maybeSingle();
+      const row = data as SettingsRow | null;
+      if (!error && row?.enabled) {
+        const opts = await db
+          .from('chatbot_options')
+          .select('id, label, kind, sector_id, reply, sectors(name)')
+          .eq('company_id', companyId)
+          .eq('enabled', true)
+          .order('position')
+          .order('created_at');
+        if (!opts.error) {
+          value = {
+            companyId,
+            enabled: true,
+            welcomeMessage: row.welcome_message,
+            menuPrompt: row.menu_prompt,
+            invalidMessage: row.invalid_message,
+            handoffMessage: row.handoff_message,
+            resetHours: row.reset_hours,
+            maxInvalid: row.max_invalid,
+            options: ((opts.data ?? []) as unknown as OptionRow[]).map((o) => ({
+              id: o.id,
+              label: o.label,
+              kind: o.kind,
+              sectorId: o.sector_id,
+              sectorName: o.sectors?.name ?? null,
+              reply: o.reply,
+            })),
+          };
+        }
+      }
+      cache.set(companyId, { at: Date.now(), value });
+      return value;
+    },
+    async getChatState(chatId) {
+      const { data } = await db.from('private_chats').select('assigned_to, closed_at').eq('id', chatId).maybeSingle();
+      const r = data as { assigned_to: string | null; closed_at: string | null } | null;
+      return r ? ({ assignedTo: r.assigned_to, closedAt: r.closed_at ? new Date(r.closed_at) : null } satisfies ChatState) : null;
+    },
+    async getSession(chatId) {
+      const { data } = await db.from('chatbot_sessions').select('chat_id, status, invalid_count, updated_at').eq('chat_id', chatId).maybeSingle();
+      const r = data as { chat_id: string; status: 'menu' | 'handoff'; invalid_count: number; updated_at: string } | null;
+      return r ? ({ chatId: r.chat_id, status: r.status, invalidCount: r.invalid_count, updatedAt: new Date(r.updated_at) } satisfies ChatbotSession) : null;
+    },
+    async saveSession(s) {
+      const at = s.at.toISOString();
+      const { error } = await db.from('chatbot_sessions').upsert(
+        {
+          chat_id: s.chatId,
+          company_id: s.companyId,
+          status: s.status,
+          invalid_count: s.invalidCount,
+          option_id: s.option?.id ?? null,
+          option_label: s.option?.label ?? null,
+          sector_id: s.option?.sectorId ?? null,
+          sector_name: s.option?.sectorName ?? null,
+          updated_at: at,
+          started_at: at,
+          handoff_at: s.status === 'handoff' ? at : null,
+        },
+        { onConflict: 'chat_id' },
+      );
+      if (error) throw new Error(`chatbot session: ${error.message}`);
+    },
+    async createHandoffAlert(a) {
+      // quem é do setor recebe o aviso em tela; sem setor (ou sem membros), os administradores
+      let userIds: string[] = [];
+      if (a.sectorId) {
+        const { data } = await db.from('sector_members').select('user_id').eq('sector_id', a.sectorId);
+        userIds = ((data ?? []) as { user_id: string }[]).map((r) => r.user_id);
+      }
+      if (userIds.length === 0) {
+        const { data } = await db.from('profiles').select('id').eq('company_id', a.companyId).eq('role', 'admin').eq('active', true);
+        userIds = ((data ?? []) as { id: string }[]).map((r) => r.id);
+      }
+      if (userIds.length === 0) return;
+      const { error } = await db.from('alerts').insert({
+        rule_id: null,
+        type: 'chatbot_handoff',
+        severity: 'info',
+        group_id: null,
+        instance_id: a.instanceId,
+        private_chat_id: a.chatId,
+        user_ids: userIds,
+        title: a.title,
+        description: a.description,
+      });
+      if (error) throw new Error(`chatbot alert: ${error.message}`);
+    },
+  };
+}

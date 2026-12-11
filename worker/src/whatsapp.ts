@@ -30,6 +30,7 @@ import { messagePreview, type AutomationService } from './automation/service.js'
 import type { SockLike } from './automation/types.js';
 import { decodeVote, parsePollMessage } from './closing-flow/poll.js';
 import type { ClosingService } from './closing-flow/service.js';
+import type { ChatbotService } from './chatbot/service.js';
 import { loadPollMessage } from './closing-flow/store.js';
 import { contactCardsOf, extractContent, forwardedAsVoice, withMentions as withMentionList, isAcknowledgement, isForwarded, isStickerOrEmoji, isThanksAfterTeam, changeFromUpdate, messageChangeOf, phoneFromJid, quoteOf, quotedAuthor, quotedMessageId, reactionOf } from './text.js';
 import { processDemandSignals } from './demands.js';
@@ -749,6 +750,13 @@ export class WhatsAppManager {
 
   setClosing(closing: ClosingService) {
     this.closing = closing;
+  }
+
+  /** Chatbot de atendimento (0240): desligado por padrão; só age quando a empresa liga em Configurações. */
+  private chatbot: ChatbotService | null = null;
+
+  setChatbot(chatbot: ChatbotService) {
+    this.chatbot = chatbot;
   }
 
   /** Voto numa enquete da pesquisa de encerramento: decifra e entrega ao serviço. */
@@ -2749,6 +2757,20 @@ export class WhatsAppManager {
     const r = ingested as { inserted?: boolean; message_id?: string; chat_id?: string } | null;
     // foto de perfil de quem escreveu (a fila ignora quem já foi visto nos últimos 7 dias)
     if (r?.inserted && !fromHistory && !fromMe) session.avatars.add([jid]);
+    // chatbot de atendimento (0240): só mensagem nova do cliente; desligado ou com erro, nada muda
+    if (this.chatbot && r?.inserted && r.chat_id && !fromHistory && !fromMe && Date.now() - toSeconds(msg.messageTimestamp) * 1000 < 5 * 60_000) {
+      void this.chatbot
+        .handleMessage({
+          companyId: session.companyId,
+          instanceId: session.instanceId,
+          chatId: r.chat_id,
+          jid,
+          clientName: msg.pushName ?? saved,
+          text: content.type === 'text' ? content.body : null,
+          sentAt: new Date(toSeconds(msg.messageTimestamp) * 1000),
+        })
+        .catch((err) => logger.warn({ err }, 'falha no chatbot de atendimento'));
+    }
     // resposta citando outra mensagem (0071)
     const quotedWa = quotedMessageId(msg.message);
     if (r?.inserted && r.message_id && r.chat_id && quotedWa) {

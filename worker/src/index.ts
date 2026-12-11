@@ -4,6 +4,7 @@ import { hostname } from 'node:os';
 import { runPeriodicChecks } from './alerts.js';
 import { createWorkerAutomation } from './automation/setup.js';
 import { createWorkerBroadcast } from './broadcast/setup.js';
+import { createWorkerChatbot } from './chatbot/setup.js';
 import { createWorkerClosing } from './closing-flow/setup.js';
 import { refreshCache } from './cache.js';
 import { db } from './db.js';
@@ -70,6 +71,8 @@ async function main() {
   manager.setAutomation(automation);
   const closingFlow = createWorkerClosing(manager);
   manager.setClosing(closingFlow);
+  // chatbot de atendimento (0240): desligado por padrão, não faz nada até um administrador ligar
+  manager.setChatbot(createWorkerChatbot(manager));
   // disparos em massa (0150): agendados e enviados no painel, enviados aqui com ritmo controlado
   const broadcast = createWorkerBroadcast(manager);
   manager.setBroadcast(broadcast);

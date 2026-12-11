@@ -67,6 +67,8 @@ export const ALERT_TYPE_LABEL: Record<string, string> = {
   no_reply: 'Sem resposta',
   // mensagem de encerramento (0149)
   closing_reopen: 'Cliente pediu para reabrir',
+  // chatbot de atendimento: conversa direcionada a um setor ou atendente (0240)
+  chatbot_handoff: 'Chatbot: cliente aguarda atendimento',
   // mensagem privada que o WhatsApp recusou mesmo depois dos reenvios automáticos (0194)
   message_failed: 'Mensagem não entregue',
   // análise de documentos por IA (0226)
