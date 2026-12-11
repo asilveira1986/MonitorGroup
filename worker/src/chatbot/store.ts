@@ -1,5 +1,5 @@
 import { db } from '../db.js';
-import type { ChatState, ChatbotMenuStyle, ChatbotOption, ChatbotPoll, ChatbotSession, ChatbotSettings, ChatbotStore } from './types.js';
+import type { ChatState, ChatbotMenuStyle, ChatbotOption, ChatbotPoll, ChatbotTest, ChatbotSession, ChatbotSettings, ChatbotStore } from './types.js';
 
 type SettingsRow = {
   company_id: string;
@@ -23,6 +23,12 @@ type OptionRow = {
 
 const CACHE_MS = 30_000;
 
+/** Últimos 8 dígitos do telefone: casa o número com ou sem o 55 e o 9 do celular. */
+const lastDigits = (phone: string | null | undefined) => {
+  const d = (phone ?? '').replace(/\D/g, '');
+  return d.length >= 8 ? d.slice(-8) : '';
+};
+
 /** Chatbot sobre o Supabase. Qualquer erro (inclusive o script 0240 não rodado) vale como "desligado". */
 export function createSupabaseChatbotStore(): ChatbotStore {
   const cache = new Map<string, { at: number; value: ChatbotSettings | null }>();
@@ -34,7 +40,7 @@ export function createSupabaseChatbotStore(): ChatbotStore {
       let value: ChatbotSettings | null = null;
       const { data, error } = await db.from('chatbot_settings').select('*').eq('company_id', companyId).maybeSingle();
       const row = data as SettingsRow | null;
-      if (!error && row?.enabled) {
+      if (!error && row) {
         const opts = await db
           .from('chatbot_options')
           .select('id, label, kind, sector_id, reply, sectors(name)')
@@ -45,7 +51,7 @@ export function createSupabaseChatbotStore(): ChatbotStore {
         if (!opts.error) {
           value = {
             companyId,
-            enabled: true,
+            enabled: row.enabled,
             menuStyle: row.menu_style === 'poll' ? 'poll' : 'numbered',
             welcomeMessage: row.welcome_message,
             menuPrompt: row.menu_prompt,
@@ -121,6 +127,28 @@ export function createSupabaseChatbotStore(): ChatbotStore {
         description: a.description,
       });
       if (error) throw new Error(`chatbot alert: ${error.message}`);
+    },
+    async hasActiveTest(companyId, chatId) {
+      const { data: chat } = await db.from('private_chats').select('phone').eq('id', chatId).maybeSingle();
+      const key = lastDigits((chat as { phone: string | null } | null)?.phone);
+      if (!key) return false;
+      const { data, error } = await db.from('chatbot_tests').select('phone').eq('company_id', companyId).eq('status', 'active').gt('expires_at', new Date().toISOString());
+      if (error) return false;
+      return ((data ?? []) as { phone: string }[]).some((t) => lastDigits(t.phone) === key);
+    },
+    async listPendingTests() {
+      const { data, error } = await db.from('chatbot_tests').select('id, company_id, instance_id, phone').eq('status', 'pending').order('created_at').limit(10);
+      if (error) return [];
+      return ((data ?? []) as { id: string; company_id: string; instance_id: string; phone: string }[]).map((r) => ({ id: r.id, companyId: r.company_id, instanceId: r.instance_id, phone: r.phone }) satisfies ChatbotTest);
+    },
+    async resetSessionsByPhone(companyId, phone) {
+      const { data } = await db.from('private_chats').select('id, phone').eq('company_id', companyId).not('phone', 'is', null);
+      const key = lastDigits(phone);
+      const ids = ((data ?? []) as { id: string; phone: string | null }[]).filter((c) => lastDigits(c.phone) === key).map((c) => c.id);
+      if (ids.length) await db.from('chatbot_sessions').delete().in('chat_id', ids);
+    },
+    async markTest(id, status, info) {
+      await db.from('chatbot_tests').update({ status, error: info.error ?? null, expires_at: info.expiresAt?.toISOString() ?? null }).eq('id', id);
     },
     async savePoll(p) {
       const { error } = await db.from('chatbot_polls').upsert(
