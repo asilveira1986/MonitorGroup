@@ -31,6 +31,7 @@ import type { SockLike } from './automation/types.js';
 import { decodeVote, parsePollMessage } from './closing-flow/poll.js';
 import type { ClosingService } from './closing-flow/service.js';
 import type { ChatbotService } from './chatbot/service.js';
+import { loadChatbotPollMessage } from './chatbot/store.js';
 import { loadPollMessage } from './closing-flow/store.js';
 import { contactCardsOf, extractContent, forwardedAsVoice, withMentions as withMentionList, isAcknowledgement, isForwarded, isStickerOrEmoji, isThanksAfterTeam, changeFromUpdate, messageChangeOf, phoneFromJid, quoteOf, quotedAuthor, quotedMessageId, reactionOf } from './text.js';
 import { processDemandSignals } from './demands.js';
@@ -777,6 +778,28 @@ export class WhatsAppManager {
     });
     if (index === null) return;
     await this.closing.handleVote({ pollWaId: pollId, optionIndex: index, voterName: msg.pushName ?? null });
+  }
+
+  /** Voto numa enquete do chatbot (0241) numa conversa privada: decifra e entrega ao serviço. */
+  private async handlePrivatePollVote(session: Session, msg: WAMessage, jid: string) {
+    const update = msg.message?.pollUpdateMessage;
+    const pollId = update?.pollCreationMessageKey?.id;
+    if (!this.chatbot || !update?.vote || !pollId || msg.key.fromMe) return;
+    const raw = await loadChatbotPollMessage(pollId);
+    if (!raw) return;
+    const user = session.sock.user as { id?: string; lid?: string } | undefined;
+    const key = msg.key as typeof msg.key & { remoteJidAlt?: string };
+    const index = decodeVote({
+      pollMessage: parsePollMessage(raw),
+      pollWaId: pollId,
+      vote: update.vote,
+      creatorJids: [user?.id, user?.lid],
+      voterJids: [jid, key.remoteJidAlt, msg.key.participant],
+    });
+    if (index === null) return;
+    await this.chatbot
+      .handleVote({ pollWaId: pollId, optionIndex: index, voterName: msg.pushName ?? null })
+      .catch((err) => logger.warn({ err }, 'falha ao tratar o voto da enquete do chatbot'));
   }
 
   /** Conexão ativa de uma instância (a automação não guarda o socket: ele muda a cada reconexão). */
@@ -1778,6 +1801,7 @@ export class WhatsAppManager {
     if (this.automation?.isBotMessage(msg.key.id) || this.closing?.isBotMessage(msg.key.id) || this.broadcast?.isBotMessage(msg.key.id)) return;
     if (msg.message.pollUpdateMessage) {
       if (isJidGroup(jid)) await this.handlePollVote(session, msg);
+      else if (isPrivateJid(jid)) await this.handlePrivatePollVote(session, msg, jid);
       return;
     }
     if (!isJidGroup(jid)) {

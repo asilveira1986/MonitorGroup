@@ -60,9 +60,22 @@ export function createChatbot(deps: { store: ChatbotStore; sender: ChatbotSender
 
   const send = (m: ChatbotMessage, text: string) => sender.sendText({ instanceId: m.instanceId, jid: m.jid, text });
 
+  /** Envia o menu: lista numerada no texto, ou enquete (o cliente toca na opção). */
+  async function sendMenu(m: ChatbotMessage, s: ChatbotSettings, kind: 'welcome' | 'invalid' | 'again') {
+    const welcome = kind === 'welcome' ? fillVars(s.welcomeMessage, { nome: m.clientName }) : '';
+    if (s.menuStyle === 'poll') {
+      const lead = kind === 'invalid' ? s.invalidMessage.trim() : welcome;
+      if (lead) await send(m, lead);
+      const poll = await sender.sendPoll({ instanceId: m.instanceId, jid: m.jid, question: s.menuPrompt.trim(), options: s.options.map((o) => o.label) });
+      await store.savePoll({ pollWaId: poll.id, companyId: m.companyId, chatId: m.chatId, instanceId: m.instanceId, jid: m.jid, optionIds: s.options.map((o) => o.id), message: poll.message });
+      return;
+    }
+    const body = kind === 'invalid' ? menuText(s.invalidMessage, s.options) : menuText(s.menuPrompt, s.options);
+    await send(m, welcome ? `${welcome}\n\n${body}` : body);
+  }
+
   async function sendWelcome(m: ChatbotMessage, s: ChatbotSettings) {
-    const welcome = fillVars(s.welcomeMessage, { nome: m.clientName });
-    await send(m, [welcome, '', menuText(s.menuPrompt, s.options)].filter((p, i) => i !== 0 || p).join('\n'));
+    await sendMenu(m, s, 'welcome');
     await store.saveSession({ chatId: m.chatId, companyId: m.companyId, status: 'menu', invalidCount: 0, at: now() });
   }
 
@@ -107,7 +120,7 @@ export function createChatbot(deps: { store: ChatbotStore; sender: ChatbotSender
     // conversa no menu: lê a escolha
     const text = m.text?.trim() ?? '';
     if (text && asksForMenu(text)) {
-      await send(m, menuText(s.menuPrompt, s.options));
+      await sendMenu(m, s, 'again');
       await store.saveSession({ chatId: m.chatId, companyId: m.companyId, status: 'menu', invalidCount: 0, at: now() });
       return true;
     }
@@ -118,15 +131,25 @@ export function createChatbot(deps: { store: ChatbotStore; sender: ChatbotSender
         await handoff(m, s, null);
         return true;
       }
-      await send(m, menuText(s.invalidMessage, s.options));
+      await sendMenu(m, s, 'invalid');
       await store.saveSession({ chatId: m.chatId, companyId: m.companyId, status: 'menu', invalidCount: invalid, at: now() });
       return true;
     }
 
-    const option = s.options[index]!;
+    return choose(m, s, s.options[index]!);
+  }
+
+  /** A opção escolhida (digitada ou tocada na enquete). */
+  async function choose(m: ChatbotMessage, s: ChatbotSettings, option: ChatbotOption): Promise<boolean> {
     if (option.kind === 'message') {
       // resposta personalizada; o menu continua aberto
-      await send(m, [fillVars(option.reply || option.label, { nome: m.clientName }), '', 'Para ver as opções de novo, responda *0*.'].join('\n'));
+      const reply = fillVars(option.reply || option.label, { nome: m.clientName });
+      if (s.menuStyle === 'poll') {
+        await send(m, reply);
+        await sendMenu(m, s, 'again');
+      } else {
+        await send(m, [reply, '', 'Para ver as opções de novo, responda *0*.'].join('\n'));
+      }
       await store.saveSession({ chatId: m.chatId, companyId: m.companyId, status: 'menu', invalidCount: 0, option, at: now() });
       return true;
     }
@@ -134,7 +157,29 @@ export function createChatbot(deps: { store: ChatbotStore; sender: ChatbotSender
     return true;
   }
 
-  return { handleMessage };
+  /** Voto numa enquete do menu (já decifrado): índice da opção tocada. Devolve true quando o robô respondeu. */
+  async function handleVote(v: { pollWaId: string; optionIndex: number; voterName: string | null }): Promise<boolean> {
+    const poll = await store.getPoll(v.pollWaId);
+    if (!poll) return false;
+    const s = await store.getSettings(poll.companyId);
+    if (!s || !s.enabled || s.options.length === 0) return false;
+    const chat = await store.getChatState(poll.chatId);
+    if (chat?.assignedTo && !chat.closedAt) return false;
+    const m: ChatbotMessage = { companyId: poll.companyId, instanceId: poll.instanceId, chatId: poll.chatId, jid: poll.jid, clientName: v.voterName, text: null, sentAt: now() };
+    const session = await store.getSession(poll.chatId);
+    const expired = !session || now().getTime() - session.updatedAt.getTime() >= s.resetHours * HOUR;
+    if (expired) {
+      await sendWelcome(m, s);
+      return true;
+    }
+    if (session.status !== 'menu') return false; // já direcionada: o voto antigo não vale
+    const optionId = poll.optionIds[v.optionIndex];
+    const option = s.options.find((o) => o.id === optionId);
+    if (!option) return false; // o menu mudou depois da enquete: o cliente vota de novo na próxima
+    return choose(m, s, option);
+  }
+
+  return { handleMessage, handleVote };
 }
 
 export type ChatbotService = ReturnType<typeof createChatbot>;

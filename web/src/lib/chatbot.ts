@@ -4,6 +4,13 @@
  */
 import type { Validation } from './automation-rules.ts';
 
+export type ChatbotMenuStyle = 'numbered' | 'poll';
+
+export const MENU_STYLE_LABEL: Record<ChatbotMenuStyle, string> = {
+  numbered: 'Lista numerada (o cliente digita o número)',
+  poll: 'Enquete do WhatsApp (o cliente toca na opção)',
+};
+
 export type ChatbotOptionKind = 'sector' | 'message' | 'human';
 
 export type ChatbotOptionValue = {
@@ -18,6 +25,7 @@ export type ChatbotOptionValue = {
 
 export type ChatbotValues = {
   enabled: boolean;
+  menuStyle: ChatbotMenuStyle;
   welcomeMessage: string;
   menuPrompt: string;
   invalidMessage: string;
@@ -96,6 +104,8 @@ export function validateOptions(raw: unknown): Validation<ChatbotOptionValue[]> 
 
 export function validateChatbot(input: ChatbotInput): Validation<ChatbotValues> {
   if (typeof input.enabled !== 'boolean') return { ok: false, error: 'Informe se o chatbot está ligado.' };
+  const menuStyle = input.menuStyle === undefined ? 'numbered' : input.menuStyle;
+  if (menuStyle !== 'numbered' && menuStyle !== 'poll') return { ok: false, error: 'Estilo do menu inválido.' };
   const welcome = text(input.welcomeMessage, 'a primeira mensagem', { required: true });
   if (!welcome.ok) return welcome;
   const prompt = text(input.menuPrompt, 'o texto acima do menu', { required: true });
@@ -116,6 +126,7 @@ export function validateChatbot(input: ChatbotInput): Validation<ChatbotValues> 
     ok: true,
     value: {
       enabled: input.enabled,
+      menuStyle,
       welcomeMessage: welcome.value,
       menuPrompt: prompt.value,
       invalidMessage: invalid.value,
