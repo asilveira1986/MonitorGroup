@@ -295,7 +295,8 @@ CHECKS=$(cat <<'SQL'
       where table_schema = 'public' and table_name = 'group_events' and column_name = 'detail')),
   (229, 'Demanda de documento com confirmação (0238)', to_regprocedure('public.confirm_document_demand(uuid,text,timestamptz,text)') is not null),
   (230, 'Disparos liberados por pessoa (0239)', pg_get_functiondef('public.can_use_broadcasts()'::regprocedure) like '%has_screen_access%'),
-  (231, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
+  (231, 'Chatbot de atendimento, desligado por padrão (0240)', to_regclass('public.chatbot_sessions') is not null),
+  (232, 'Indicadores no catálogo: ' || (select count(*) from public.indicators), (select count(*) from public.indicators) >= 24)
 SQL
 )
 VERSIONS=$(ls migrations | grep -E '^0[0-9]{3}_' | grep -v '^0001_' | cut -c1-4 | paste -sd, -)
