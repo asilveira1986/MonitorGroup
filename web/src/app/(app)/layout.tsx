@@ -59,8 +59,6 @@ export default async function AppLayout({ children }: LayoutProps<'/'>) {
           // a Agenda funciona sem as demandas (compromissos); só as Demandas somem
           ...(demandsEnabled(settings) ? [] : ['/demands']),
           ...(privateOk ? [] : ['/private', '/private-panel', '/contacts']),
-          // disparos em massa (0150): por enquanto só o administrador geral da plataforma
-          ...(profile.platform_admin ? [] : ['/broadcasts']),
           // as telas que o perfil, os menus da empresa e a escolha de telas desta pessoa (Configurações › Pessoas) não liberam
           ...hiddenScreens(
             { role: profile.role, platformAdmin: profile.platform_admin, screenAccess: profile.screen_access },

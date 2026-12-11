@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Badge, Card, EmptyState, PageHeader } from '@/components/ui';
 import { appSettings } from '@/lib/app-settings';
-import { requirePlatformAdmin } from '@/lib/auth';
+import { requireBroadcasts } from '@/lib/auth';
 import { CAMPAIGN_STATUS_LABEL, describeRecurrence, emptyCounts, groupCounts, settingsFromRow, totalOf, type OptOut, type Recurrence } from '@/lib/broadcast';
 import { formatDateTime } from '@/lib/format';
 import { createClient } from '@/lib/supabase/server';
@@ -42,7 +42,7 @@ const TONE: Record<string, 'neutral' | 'good' | 'warning' | 'critical' | 'brand'
  * enviadas agora ou agendadas, em ritmo controlado para proteger o número.
  */
 export default async function BroadcastsPage() {
-  await requirePlatformAdmin();
+  const profile = await requireBroadcasts();
   const supabase = await createClient();
   const [campaigns, counts, settings, optouts, triggerRows] = await Promise.all([
     // "*": sem o script 0152 as colunas da recorrência não existem
@@ -140,7 +140,8 @@ export default async function BroadcastsPage() {
 
       <Optouts items={(optouts.data ?? []) as OptOut[]} />
 
-      <RateSettings initial={settingsFromRow(settings.data as Record<string, unknown> | null)} />
+      {/* o ritmo de envio protege o número: só o administrador da plataforma muda */}
+      {profile.platform_admin && <RateSettings initial={settingsFromRow(settings.data as Record<string, unknown> | null)} />}
     </div>
   );
 }

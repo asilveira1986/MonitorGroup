@@ -53,6 +53,15 @@ export async function requirePlatformAdmin(): Promise<Profile> {
   return profile;
 }
 
+/** Disparos (0239): o administrador da plataforma, ou quem recebeu a liberação em Configurações › Pessoas. */
+export async function requireBroadcasts(): Promise<Profile> {
+  const profile = await requireProfile();
+  if (profile.platform_admin) return profile;
+  const who = { role: profile.role, platformAdmin: profile.platform_admin, screenAccess: profile.screen_access };
+  if (!canAccessScreen('/broadcasts', who, await menuConfig())) redirect('/dashboard');
+  return profile;
+}
+
 export async function requireAdmin(): Promise<Profile> {
   const profile = await requireProfile();
   if (profile.role !== 'admin' && !profile.platform_admin) redirect('/dashboard');

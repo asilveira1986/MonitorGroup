@@ -9,8 +9,8 @@
  * (Grupos, Acompanhamento) são, por padrão, só de administradores, mas o administrador pode liberar para outra pessoa; para
  * administradores ficam sempre ligadas. Quem recebe a liberação vê a tela só para consulta (sem os controles de gestão).
  * Telas `platformDefault` são, por padrão, só do administrador da plataforma (ninguém mais vê, nem o administrador da empresa);
- * o administrador libera para quem quiser, pessoa a pessoa. Hoje nenhuma tela usa isso: o Painel de privadas já foi liberado para todos
- * (o administrador ainda pode bloqueá-lo para uma pessoa em Configurações › Pessoas).
+ * o administrador libera para quem quiser, pessoa a pessoa. Hoje é o caso dos Disparos (0239); o Painel de privadas já foi liberado
+ * para todos (o administrador ainda pode bloqueá-lo para uma pessoa em Configurações › Pessoas).
  * Sem dependências, para o menu, as páginas, a tela de Pessoas e os testes usarem a mesma regra.
  */
 import { canSeeMenu, MENU_ITEMS } from './menu.ts';
@@ -47,7 +47,7 @@ export const SCREENS: ScreenDef[] = [
   { href: '/private', label: 'Conversas privadas', description: 'Conversas 1 a 1 do WhatsApp conectado.', section: 'Conversas' },
   { href: '/private-panel', label: 'Painel de privadas', description: 'Cartões das conversas privadas, um por conversa em aberto. Liberado para todos; dá para bloquear pessoa a pessoa.', section: 'Conversas' },
   { href: '/contacts', label: 'Contatos', description: 'Agenda de contatos do WhatsApp.', section: 'Conversas' },
-  { href: '/broadcasts', label: 'Disparos', description: 'Envios em massa.', section: 'Automações', locked: 'platform' },
+  { href: '/broadcasts', label: 'Disparos', description: 'Envios em massa. Por padrão só o administrador da plataforma; o ritmo de envio segue só dele.', section: 'Automações', platformDefault: true },
   { href: '/reports', label: 'Relatórios', description: 'Relatórios para imprimir ou exportar: indicadores, mensagens por período e conversas privadas sem interação.', section: 'Gestão' },
   { href: '/alerts', label: 'Alertas', description: 'Alertas gerados pelas regras.', section: 'Gestão' },
   { href: '/acompanhamento', label: 'Acompanhamento', description: 'Uso do sistema pelos usuários da empresa. Quem recebe não vê o histórico de atividades de cada pessoa.', section: 'Gestão', adminDefault: true },

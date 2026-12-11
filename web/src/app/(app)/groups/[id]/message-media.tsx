@@ -198,8 +198,13 @@ function DocumentAiNote({ result: a, messageId }: { result: DocumentAiResult; me
     const fresh = a.analyzed_at ? Date.now() - new Date(a.analyzed_at).getTime() < 10 * 60_000 : false;
     const key = `doc-demand-asked:${messageId}`;
     if (!fresh || localStorage.getItem(key)) return;
-    localStorage.setItem(key, '1');
-    setAsking(true);
+    // Fora do corpo síncrono do efeito (regra react-hooks/set-state-in-effect). A chave só é gravada quando a pergunta abre,
+    // para o cleanup (desmontagem ou efeito repetido) não consumir a única abertura.
+    const t = setTimeout(() => {
+      localStorage.setItem(key, '1');
+      setAsking(true);
+    }, 0);
+    return () => clearTimeout(t);
   }, [pendingDemand, a.analyzed_at, messageId]);
   return (
     <div className="mb-1 rounded-xl border border-line bg-surface px-3 py-2 text-xs">
